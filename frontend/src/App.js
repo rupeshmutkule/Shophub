@@ -81,7 +81,6 @@ function App() {
     return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
 
-  const [products, setProducts] = useState([]);
   const navigate = useNavigate();
 
   const handleLogin = (userData, token) => {
@@ -118,22 +117,7 @@ function App() {
     setCart([]);
   };
 
-  // Fetch products from backend on mount
-  useEffect(() => {
-     fetch(`${API_BASE_URL}/api/products`)
-       .then(res => res.json())
-       .then(data => setProducts(data))
-       .catch(err => {
-         if (process.env.NODE_ENV === 'development') {
-           console.error("Error fetching products:", err);
-         }
-       });
-  }, []);
-
-  const handleAddProduct = (newProduct) => {
-     
-     setProducts([...products, { ...newProduct, _id: newProduct._id || Date.now() }]); 
-    
+  const handleAddProduct = () => {
      navigate("/"); 
   };
 
@@ -195,17 +179,6 @@ function App() {
     clearCartFromStorage(user);
   };
 
-  const refreshProducts = () => {
-    fetch(`${API_BASE_URL}/api/products`)
-      .then(res => res.json())
-      .then(data => setProducts(data))
-      .catch(err => {
-        if (process.env.NODE_ENV === 'development') {
-          console.error("Error fetching products:", err);
-        }
-      });
-  };
-
   return (
     <>
       <Navbar cartCount={getUniqueProductsCount(cart)} user={user} onLogout={handleLogout} />
@@ -213,7 +186,7 @@ function App() {
 
       <Suspense fallback={<LoadingSpinner />}>
         <Routes>
-          <Route path="/" element={<Home products={products} onAddToCart={handleAddToCart} user={user} onProductUpdate={refreshProducts} />} />
+          <Route path="/" element={<Home user={user} />} />
           <Route path="/login" element={<Login onLogin={handleLogin} />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/products" element={<Products />} />

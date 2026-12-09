@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import API_BASE_URL from "../config/api";
+import authFetch from "../utils/authFetch";
 
 function EditProduct() {
   const { id } = useParams();
@@ -217,13 +218,12 @@ function EditProduct() {
       console.log('📦 Sending update data:', JSON.stringify(updateData, null, 2));
       console.log('🌐 API URL:', `${API_BASE_URL}/api/products/${id}`);
 
-      const response = await fetch(`${API_BASE_URL}/api/products/${id}`, {
+      const response = await authFetch(`/api/products/${id}`, {
         method: 'PUT',
         headers: { 
           'Content-Type': 'application/json',
           'Cache-Control': 'no-cache'
         },
-        credentials: 'include', // Include cookies for session
         body: JSON.stringify(updateData)
       });
 

@@ -1,18 +1,23 @@
 import { useState, useEffect } from 'react';
 import API_BASE_URL from '../config/api';
+import { fetchProductPage, mapProduct } from '../utils/productApi';
 
-// Custom hook for fetching products
 export const useProducts = () => {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [total, setTotal] = useState(0);
 
-  const fetchProducts = async () => {
+  const fetchProducts = async (nextPage = 1) => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/products`);
-      const data = await res.json();
-      setProducts(data);
+      const data = await fetchProductPage({ page: nextPage, limit: 24 });
+      setProducts(data.products);
+      setPage(data.page);
+      setPages(data.pages);
+      setTotal(data.total);
       setError(null);
     } catch (err) {
       setError(err.message);
@@ -23,13 +28,12 @@ export const useProducts = () => {
   };
 
   useEffect(() => {
-    fetchProducts();
+    fetchProducts(1);
   }, []);
 
-  return { products, loading, error, refetch: fetchProducts };
+  return { products, loading, error, page, pages, total, refetch: () => fetchProducts(page) };
 };
 
-// Custom hook for fetching single product
 export const useProduct = (id) => {
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -37,33 +41,47 @@ export const useProduct = (id) => {
 
   useEffect(() => {
     if (!id) return;
+    let cancelled = false;
 
     const fetchProduct = async () => {
       setLoading(true);
       try {
-        // Try MongoDB first
         const mongoRes = await fetch(`${API_BASE_URL}/api/products/${id}`);
         if (mongoRes.ok) {
           const data = await mongoRes.json();
-          setProduct(data);
-          setError(null);
+          if (!cancelled) {
+            setProduct(mapProduct(data));
+            setError(null);
+          }
           return;
         }
 
-        // Fallback to FakeStore
+        const looksLikeStoreId = /^\d+$/.test(String(id));
+        if (!looksLikeStoreId) {
+          throw new Error('Product not found');
+        }
+
         const fakeRes = await fetch(`https://fakestoreapi.com/products/${id}`);
+        if (!fakeRes.ok) throw new Error('Product not found');
         const data = await fakeRes.json();
-        setProduct(data);
-        setError(null);
+        if (!cancelled) {
+          setProduct(data);
+          setError(null);
+        }
       } catch (err) {
-        setError(err.message);
-        console.error("Error fetching product:", err);
+        if (!cancelled) {
+          setError(err.message);
+          setProduct(null);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchProduct();
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   return { product, loading, error };

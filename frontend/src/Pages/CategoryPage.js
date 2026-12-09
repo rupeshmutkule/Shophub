@@ -1,15 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import API_BASE_URL from "../config/api";
-
-const FAKESTORE_URL = "https://fakestoreapi.com/products?limit=50";
-
-const mapApiCategoryToStore = (apiCategory) => {
-  if (apiCategory === "men's clothing" || apiCategory === "women's clothing") return "t-shirts";
-  if (apiCategory === "electronics") return "tumblers";
-  if (apiCategory === "jewelery") return "glassware";
-  return "crockery";
-};
+import { fetchProductPage } from "../utils/productApi";
 
 const storeCategoryLabel = (name) => {
   switch (name) {
@@ -47,45 +38,13 @@ function CategoryPage() {
       setLoading(true);
       setError("");
       try {
-        // Fetch from FakeStore API
-        const fakeRes = await fetch(FAKESTORE_URL);
-        const fakeData = await fakeRes.json();
-        const fakeFiltered = (fakeData || []).filter(
-          (p) => mapApiCategoryToStore(p.category) === (name || "").toLowerCase()
-        );
-
-        // Fetch from MongoDB
-        let mongoFiltered = [];
-        try {
-          const mongoRes = await fetch(`${API_BASE_URL}/api/products`);
-          const mongoData = await mongoRes.json();
-          const filtered = (mongoData || []).filter(
-            (p) => (p.category || "").toLowerCase() === (name || "").toLowerCase()
-          );
-          
-          // Transform MongoDB products to ensure images are accessible
-          mongoFiltered = filtered.map(p => {
-            // Get image from multiple possible sources
-            const imageUrl = p.photo || 
-                           (p.images && p.images.length > 0 ? p.images[0].url : null) ||
-                           'https://via.placeholder.com/300?text=No+Image';
-            
-            return {
-              ...p,
-              id: p._id,
-              title: p.name,
-              image: imageUrl,
-              photo: imageUrl,
-              rating: { rate: p.rating || 0, count: 0 }
-            };
-          });
-        } catch (e) {
-          // MongoDB fetch failed, continue with FakeStore only
-        }
-
-        if (!cancelled) {
-          setItems([...fakeFiltered, ...mongoFiltered]);
-        }
+        const data = await fetchProductPage({
+          page: 1,
+          limit: 48,
+          category: (name || "").toLowerCase(),
+          sort: "newest",
+        });
+        if (!cancelled) setItems(data.products);
       } catch (e) {
         if (!cancelled) setError("Failed to load products");
       } finally {
@@ -265,7 +224,7 @@ function CategoryPage() {
               {paged.map((p) => (
                 <div
                   key={p.id || p._id}
-                  className="group bg-white rounded-2xl shadow-lg hover:shadow-2xl transition-all duration-500 overflow-hidden cursor-pointer transform hover:-translate-y-2"
+                  className="group relative bg-white rounded-2xl shadow-lg hover:shadow-2xl transition-all duration-500 overflow-hidden cursor-pointer"
                   onClick={() => handleProductClick(p)}
                 >
                   {/* Gradient Overlay on Hover */}
@@ -322,7 +281,7 @@ function CategoryPage() {
                       <button 
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleProductClick(p.id);
+                          handleProductClick(p);
                         }}
                         className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 text-white py-3 px-4 rounded-xl hover:from-indigo-700 hover:to-purple-700 transition-all duration-300 text-sm font-bold shadow-md hover:shadow-lg transform hover:-translate-y-0.5"
                       >

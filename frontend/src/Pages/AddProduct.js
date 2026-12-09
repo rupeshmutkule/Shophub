@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import API_BASE_URL from "../config/api";
+import authFetch from "../utils/authFetch";
 
 function AddProduct({ onAddProduct }) {
   const [formData, setFormData] = useState({
@@ -122,7 +123,7 @@ function AddProduct({ onAddProduct }) {
       console.log('📂 Category:', payload.category);
       console.log('==========================\n');
 
-      const response = await fetch(`${API_BASE_URL}/api/products`, {
+      const response = await authFetch('/api/products', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

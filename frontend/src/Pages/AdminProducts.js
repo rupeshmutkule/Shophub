@@ -2,30 +2,68 @@ import React, { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import ConfirmModal from '../components/ConfirmModal';
 import SuccessToast from '../components/SuccessToast';
-import API_BASE_URL from "../config/api";
+import authFetch from "../utils/authFetch";
+import { fetchProductPage } from "../utils/productApi";
+
 function AdminProducts() {
   const [products, setProducts] = useState([]);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [productToDelete, setProductToDelete] = useState(null);
   const [showSuccessToast, setShowSuccessToast] = useState(false);
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
-  const fetchProducts = () => {
-    fetch(`${API_BASE_URL}/api/products`)
-      .then(res => res.json())
-      .then(data => setProducts(data))
-      .catch(err => console.error("Error:", err));
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearch(query.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const fetchProducts = async (nextPage = page, nextSearch = search) => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await fetchProductPage({
+        page: nextPage,
+        limit: 20,
+        q: nextSearch,
+        includeDisabled: true,
+      });
+      setProducts(data.products);
+      setPages(data.pages);
+      setTotal(data.total);
+      setPage(data.page);
+    } catch (err) {
+      setError(err.message || 'Could not load products');
+      setProducts([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    fetchProducts();
-  }, []);
+    fetchProducts(page, search);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, search]);
 
   const handleSeed = () => {
-    fetch(`${API_BASE_URL}/api/seed`, { method: 'POST' })
+    authFetch('/api/seed', { method: 'POST' })
       .then(res => res.json())
       .then(data => {
+        if (data.error) {
+          alert(data.error);
+          return;
+        }
         alert(data.message);
-        fetchProducts();
+        fetchProducts(1, search);
       })
       .catch(err => alert("Seed Failed: " + err.message));
   };
@@ -35,26 +73,35 @@ function AdminProducts() {
     setShowDeleteModal(true);
   };
 
-  const confirmDelete = () => {
-    if (!productToDelete) return;
-
-    fetch(`${API_BASE_URL}/api/products/${productToDelete}`, { method: 'DELETE' })
-      .then(res => {
-        if (res.ok) {
-            setProducts(products.filter(p => p._id !== productToDelete));
-            setShowSuccessToast(true);
-        } else {
-            alert("Delete failed");
-        }
-      })
-      .catch(err => console.error(err));
+  const confirmDelete = async () => {
+    if (!productToDelete || deleting) return;
+    setDeleting(true);
+    try {
+      const res = await authFetch(`/api/products/${productToDelete}`, { method: 'DELETE' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(body.error || "Delete failed");
+        return;
+      }
+      setShowDeleteModal(false);
+      setProductToDelete(null);
+      setShowSuccessToast(true);
+      fetchProducts(page, search);
+    } catch (err) {
+      alert(err.message || "Delete failed");
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
     <div className="min-h-screen bg-gray-50 py-6 sm:py-10 px-4">
       <div className="max-w-7xl mx-auto">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Admin Dashboard</h1>
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Products</h1>
+            <p className="text-sm text-gray-500 mt-1">{total} in catalog</p>
+          </div>
           <button 
             onClick={handleSeed}
             className="w-full sm:w-auto bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition text-sm sm:text-base"
@@ -62,6 +109,15 @@ function AdminProducts() {
             Seed Database
           </button>
         </div>
+
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search products"
+          className="w-full mb-4 px-4 py-3 border-2 border-gray-200 rounded-xl focus:border-indigo-500 focus:outline-none"
+        />
+        {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
         <div className="bg-white shadow-xl rounded-lg overflow-hidden border border-gray-100">
             <div className="overflow-x-auto">
@@ -76,7 +132,12 @@ function AdminProducts() {
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                        {products.map(product => (
+                        {loading && (
+                          <tr>
+                            <td colSpan="5" className="p-8 text-center text-gray-500 text-sm">Loading products...</td>
+                          </tr>
+                        )}
+                        {!loading && products.map(product => (
                             <tr key={product._id} className="hover:bg-gray-50 transition">
                                 <td className="p-3 sm:p-4 text-center">
                                     <img 
@@ -115,7 +176,7 @@ function AdminProducts() {
                                 </td>
                             </tr>
                         ))}
-                        {products.length === 0 && (
+                        {!loading && products.length === 0 && (
                             <tr>
                                 <td colSpan="5" className="p-8 text-center text-gray-500 text-sm">
                                     No products found. Click "Seed Database" to load sample data.
@@ -126,6 +187,25 @@ function AdminProducts() {
                 </table>
             </div>
         </div>
+        {pages > 1 && (
+          <div className="mt-4 flex items-center justify-center gap-3">
+            <button
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-4 py-2 rounded-lg bg-white border border-gray-200 font-semibold disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <span className="text-sm font-semibold text-gray-700">Page {page} of {pages}</span>
+            <button
+              disabled={page >= pages}
+              onClick={() => setPage((p) => p + 1)}
+              className="px-4 py-2 rounded-lg bg-white border border-gray-200 font-semibold disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Delete Confirmation Modal */}

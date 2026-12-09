@@ -1,15 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import API_BASE_URL from '../config/api';
-
-const FAKESTORE_URL = "https://fakestoreapi.com/products?limit=50";
-
-const mapApiCategoryToStore = (apiCategory) => {
-  if (apiCategory === "men's clothing" || apiCategory === "women's clothing") return "t-shirts";
-  if (apiCategory === "electronics") return "tumblers";
-  if (apiCategory === "jewelery") return "glassware";
-  return "crockery";
-};
+import { fetchProductPage } from '../utils/productApi';
 
 const storeCategoryLabel = (name) => {
   switch (name) {
@@ -24,71 +15,33 @@ const storeCategoryLabel = (name) => {
 
 const Products = () => {
   const navigate = useNavigate();
-  const [fakeStoreProducts, setFakeStoreProducts] = React.useState([]);
-  const [mongoProducts, setMongoProducts] = React.useState([]);
-  const [loadingFake, setLoadingFake] = React.useState(true);
+  const [filteredProducts, setFilteredProducts] = React.useState([]);
   const [loadingMongo, setLoadingMongo] = React.useState(true);
   const [selectedCategory, setSelectedCategory] = React.useState('all');
+  const [page, setPage] = React.useState(1);
+  const [pages, setPages] = React.useState(1);
+  const [total, setTotal] = React.useState(0);
+  const [loadingMore, setLoadingMore] = React.useState(false);
 
-  React.useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      setLoadingFake(true);
-      try {
-        const res = await fetch(FAKESTORE_URL);
-        const data = await res.json();
-        if (!cancelled && Array.isArray(data)) {
-          setFakeStoreProducts(data);
-        }
-      } catch {
-        if (!cancelled) setFakeStoreProducts([]);
-      } finally {
-        if (!cancelled) setLoadingFake(false);
-      }
-    };
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Fetch MongoDB products
   React.useEffect(() => {
     let cancelled = false;
     const loadMongoProducts = async () => {
       setLoadingMongo(true);
       try {
-        const res = await fetch(`${API_BASE_URL}/api/products`);
-        const data = await res.json();
-        if (!cancelled && Array.isArray(data)) {
-          // Transform MongoDB products to match FakeStore format
-          const transformed = data.map(p => {
-            // Get image from multiple possible sources
-            const imageUrl = p.photo || 
-                           (p.images && p.images.length > 0 ? p.images[0].url : null) ||
-                           'https://via.placeholder.com/300?text=No+Image';
-            
-            return {
-              id: p._id,
-              _id: p._id,
-              title: p.name,
-              name: p.name,
-              price: p.price,
-              description: p.description,
-              image: imageUrl,
-              photo: imageUrl,
-              images: p.images || [],
-              rating: { rate: p.rating, count: 0 },
-              category: p.category || 'others', // Use actual product category
-              isCustomizable: p.isCustomizable !== false, // Default to true if not specified
-              isMongoProduct: true
-            };
-          });
-          setMongoProducts(transformed);
+        const data = await fetchProductPage({
+          page: 1,
+          limit: 12,
+          category: selectedCategory,
+        });
+        if (!cancelled) {
+          setFilteredProducts(data.products);
+          setPage(data.page);
+          setPages(data.pages);
+          setTotal(data.total);
         }
       } catch (err) {
-        console.error('Error loading MongoDB products:', err);
-        if (!cancelled) setMongoProducts([]);
+        console.error('Error loading products:', err);
+        if (!cancelled) setFilteredProducts([]);
       } finally {
         if (!cancelled) setLoadingMongo(false);
       }
@@ -97,46 +50,26 @@ const Products = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [selectedCategory]);
 
-  // Combine all products
-  const allProducts = React.useMemo(() => {
-    return [...fakeStoreProducts, ...mongoProducts];
-  }, [fakeStoreProducts, mongoProducts]);
-
-  const byStoreCategory = React.useMemo(() => {
-    const grouped = {
-      "t-shirts": [],
-      tumblers: [],
-      glassware: [],
-      crockery: [],
-      cups: [],
-      others: [],
-    };
-    allProducts.forEach((p) => {
-      // MongoDB products use their actual category
-      if (p.isMongoProduct) {
-        const category = (p.category || 'others').toLowerCase();
-        if (grouped[category]) {
-          grouped[category].push(p);
-        } else {
-          grouped.others.push(p);
-        }
-      } else {
-        // FakeStore products use mapped categories
-        const key = mapApiCategoryToStore(p.category);
-        if (grouped[key]) grouped[key].push(p);
-      }
-    });
-    return grouped;
-  }, [allProducts]);
-
-  const filteredProducts = React.useMemo(() => {
-    if (selectedCategory === 'all') {
-      return allProducts;
+  const loadMore = async () => {
+    if (loadingMore || page >= pages) return;
+    setLoadingMore(true);
+    try {
+      const data = await fetchProductPage({
+        page: page + 1,
+        limit: 12,
+        category: selectedCategory,
+      });
+      setFilteredProducts((prev) => [...prev, ...data.products]);
+      setPage(data.page);
+      setPages(data.pages);
+    } catch (err) {
+      console.error('Error loading more products:', err);
+    } finally {
+      setLoadingMore(false);
     }
-    return byStoreCategory[selectedCategory] || [];
-  }, [selectedCategory, allProducts, byStoreCategory]);
+  };
 
   const categories = [
     { id: 'all', name: 'All Products', icon: '🛍️' },
@@ -201,12 +134,12 @@ const Products = () => {
                 {selectedCategory === 'all' ? 'All Products' : storeCategoryLabel(selectedCategory)}
               </h2>
               <p className="text-sm text-gray-500 mt-1">
-                {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'} found
+                {total} {total === 1 ? 'product' : 'products'} found
               </p>
             </div>
           </div>
 
-          {loadingFake || loadingMongo ? (
+          {loadingMongo ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">
               {Array.from({ length: 12 }).map((_, i) => (
                 <div
@@ -230,6 +163,7 @@ const Products = () => {
               <p className="text-gray-500">Try selecting a different category</p>
             </div>
           ) : (
+            <>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">
               {filteredProducts.map((product) => (
                 <div 
@@ -307,6 +241,18 @@ const Products = () => {
                 </div>
               ))}
             </div>
+            {page < pages && (
+              <div className="mt-8 flex justify-center">
+                <button
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  className="px-6 py-3 rounded-xl bg-white border-2 border-indigo-200 text-indigo-700 font-bold hover:border-indigo-500 disabled:opacity-60"
+                >
+                  {loadingMore ? 'Loading...' : 'Load more products'}
+                </button>
+              </div>
+            )}
+            </>
           )}
         </section>
 

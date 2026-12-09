@@ -8,6 +8,26 @@ const FAKESTORE_URL = "https://fakestoreapi.com/products";
 const CANVAS_W = 520;
 const CANVAS_H = 620;
 
+function loadCanvasState(canvas, json) {
+  if (!json) return Promise.resolve();
+  try {
+    const result = canvas.loadFromJSON(json);
+    if (result && typeof result.then === "function") {
+      return result.then(() => {
+        canvas.renderAll();
+      });
+    }
+  } catch {
+    // Older Fabric builds use a callback as the second argument.
+  }
+  return new Promise((resolve) => {
+    canvas.loadFromJSON(json, () => {
+      canvas.renderAll();
+      resolve();
+    });
+  });
+}
+
 function Customize({ onAddToCart }) {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -26,13 +46,24 @@ function Customize({ onAddToCart }) {
   const [bothDesignsIndex, setBothDesignsIndex] = useState(0);
   const [selectedSize, setSelectedSize] = useState(''); // No default - user must select
   const [selectedQuantity, setSelectedQuantity] = useState(1);
-  const [frontCanvasState, setFrontCanvasState] = useState(null); // Store front canvas JSON
-  const [backCanvasState, setBackCanvasState] = useState(null); // Store back canvas JSON
-  
   // Text styling controls
   const [textColor, setTextColor] = useState('#000000'); // Default black
   const [fontSize, setFontSize] = useState(28); // Default font size
   const [fontFamily, setFontFamily] = useState('Arial'); // Default font family
+  const frontCanvasRef = useRef(null);
+  const backCanvasRef = useRef(null);
+  const frontDesignRef = useRef(null);
+  const backDesignRef = useRef(null);
+  const sideRef = useRef(0);
+  const saveTimer = useRef(null);
+  const restoreLock = useRef(false);
+  const autoSaveRef = useRef(() => {});
+  const stageRef = useRef(null);
+  const [canvasReady, setCanvasReady] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  const [scale, setScale] = useState(1);
+  const [saveStatus, setSaveStatus] = useState('saved');
+  const [loadError, setLoadError] = useState('');
 
   const isClothing = product && (product.category === "men's clothing" || product.category === "women's clothing" || product.category === "t-shirts");
   
@@ -73,6 +104,8 @@ function Customize({ onAddToCart }) {
 
   const productImages = getProductImages();
   const currentImage = productImages[currentImageIndex] || product?.image || product?.photo;
+  const productName = product?.name || product?.title || "Product";
+  const productPrice = Number(product?.price ?? product?.pricing?.basePrice ?? 0);
 
   useEffect(() => {
     if (product) return;
@@ -94,10 +127,16 @@ function Customize({ onAddToCart }) {
           // Fallback to FakeStore
         }
 
-        // Fallback to FakeStore API
+        if (!/^\d+$/.test(String(id))) {
+          if (!cancelled) setLoadError('Product not found');
+          return;
+        }
+
         const res = await fetch(`${FAKESTORE_URL}/${id}`);
         const p = await res.json();
         if (!cancelled) setProduct(p);
+      } catch (err) {
+        if (!cancelled) setLoadError(err.message || 'Could not load this product');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -107,6 +146,8 @@ function Customize({ onAddToCart }) {
       cancelled = true;
     };
   }, [id, product]);
+
+  const canvasProductId = product?._id || product?.id || "";
 
   useEffect(() => {
     if (!canvasRef.current) return;
@@ -119,17 +160,21 @@ function Customize({ onAddToCart }) {
     fabricRef.current = canvas;
 
     // Add event listeners for object selection
-    canvas.on('object:added', () => canvas.renderAll());
-    canvas.on('object:modified', () => canvas.renderAll());
-    canvas.on('selection:created', () => canvas.renderAll());
-    canvas.on('selection:updated', () => canvas.renderAll());
-    canvas.on('selection:cleared', () => canvas.renderAll());
+    const markChanged = () => {
+      if (!restoreLock.current) autoSaveRef.current();
+    };
+    canvas.on('object:added', markChanged);
+    canvas.on('object:modified', markChanged);
+    canvas.on('object:removed', markChanged);
+    canvas.on('text:changed', markChanged);
+    setCanvasReady(true);
 
     return () => {
       canvas.dispose();
       fabricRef.current = null;
+      setCanvasReady(false);
     };
-  }, []);
+  }, [canvasProductId]);
 
   const handleAddText = () => {
     const canvas = fabricRef.current;
@@ -222,74 +267,12 @@ function Customize({ onAddToCart }) {
   };
 
   const handleBringToFront = () => {
-    // Show front image (index 0)
-    if (productImages.length > 0) {
-      const canvas = fabricRef.current;
-      if (canvas) {
-        // Save current canvas state (back side) with base64 images
-        if (currentImageIndex > 0) {
-          const canvasJSON = canvas.toJSON();
-          setBackCanvasState(canvasJSON);
-          
-          // Check if canvas is empty before clearing saved design
-          if (canvas.getObjects().length === 0 && backDesignUrl) {
-            setBackDesignUrl(null);
-          }
-        }
-        
-        // Clear canvas
-        canvas.clear();
-        
-        // Restore front canvas state if it exists
-        if (frontCanvasState) {
-          canvas.loadFromJSON(frontCanvasState, () => {
-            canvas.renderAll();
-          }, (o, object) => {
-            // Revive function - handle image loading errors
-            if (object.type === 'image' && object.src && object.src.startsWith('blob:')) {
-              console.warn('Skipping blob URL image:', object.src);
-            }
-          });
-        }
-      }
-      setCurrentImageIndex(0);
-    }
+    if (productImages.length > 0 && currentImageIndex !== 0) switchSide(0);
   };
 
   const handleSendToBack = () => {
-    // Show back image (last index)
-    if (productImages.length > 1) {
-      const canvas = fabricRef.current;
-      if (canvas) {
-        // Save current canvas state (front side) with base64 images
-        if (currentImageIndex === 0) {
-          const canvasJSON = canvas.toJSON();
-          setFrontCanvasState(canvasJSON);
-          
-          // Check if canvas is empty before clearing saved design
-          if (canvas.getObjects().length === 0 && frontDesignUrl) {
-            setFrontDesignUrl(null);
-          }
-        }
-        
-        // Clear canvas
-        canvas.clear();
-        
-        // Restore back canvas state if it exists
-        if (backCanvasState) {
-          canvas.loadFromJSON(backCanvasState, () => {
-            canvas.renderAll();
-          }, (o, object) => {
-            // Revive function - handle image loading errors
-            if (object.type === 'image' && object.src && object.src.startsWith('blob:')) {
-              console.warn('Skipping blob URL image:', object.src);
-            }
-          });
-        }
-      }
-      setCurrentImageIndex(productImages.length - 1);
-    } else if (productImages.length === 1) {
-      setCurrentImageIndex(0);
+    if (productImages.length > 1 && currentImageIndex === 0) {
+      switchSide(productImages.length - 1);
     }
   };
 
@@ -403,6 +386,77 @@ function Customize({ onAddToCart }) {
     return finalUrl;
   };
 
+  const designKey = `shophub-design-${id}`;
+
+  const persistDraft = (extra = {}) => {
+    try {
+      localStorage.setItem(designKey, JSON.stringify({
+        frontCanvas: frontCanvasRef.current,
+        backCanvas: backCanvasRef.current,
+        size: extra.size ?? selectedSize,
+        quantity: extra.quantity ?? selectedQuantity,
+      }));
+      setSaveStatus("saved");
+    } catch {
+      setSaveStatus("session");
+    }
+  };
+
+  const snapshotCurrentSide = () => {
+    const canvas = fabricRef.current;
+    if (!canvas || restoreLock.current) return;
+    const empty = canvas.getObjects().length === 0;
+    const json = empty ? null : canvas.toJSON();
+    if (sideRef.current === 0) {
+      frontCanvasRef.current = json;
+      if (empty) {
+        frontDesignRef.current = null;
+        setFrontDesignUrl(null);
+      }
+    } else {
+      backCanvasRef.current = json;
+      if (empty) {
+        backDesignRef.current = null;
+        setBackDesignUrl(null);
+      }
+    }
+  };
+
+  const flushDesign = async () => {
+    const canvas = fabricRef.current;
+    if (!canvas || restoreLock.current) return;
+    snapshotCurrentSide();
+    persistDraft();
+    if (canvas.getObjects().length === 0) return;
+    const side = sideRef.current;
+    const imageUrl = side === 0
+      ? (productImages[0] || currentImage)
+      : (productImages[productImages.length - 1] || currentImage);
+    try {
+      const composite = await createCompositeImage(canvas, imageUrl);
+      if (side === 0) {
+        frontDesignRef.current = composite;
+        setFrontDesignUrl(composite);
+      } else {
+        backDesignRef.current = composite;
+        setBackDesignUrl(composite);
+      }
+      setSaveStatus("saved");
+    } catch (err) {
+      console.error("Auto-save preview failed:", err);
+      setSaveStatus("session");
+    }
+  };
+
+  const scheduleAutoSave = () => {
+    setSaveStatus("saving");
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      flushDesign();
+    }, 700);
+  };
+  autoSaveRef.current = scheduleAutoSave;
+
   const handleSavePreview = async () => {
     const canvas = fabricRef.current;
     if (!canvas || canvas.getObjects().length === 0) {
@@ -422,54 +476,70 @@ function Customize({ onAddToCart }) {
     }
   };
 
-  const handleSaveFrontDesign = async () => {
-    const canvas = fabricRef.current;
-    if (!canvas || canvas.getObjects().length === 0) {
-      alert("Please add some text or logo first!");
-      return;
-    }
-
-    if (currentImageIndex !== 0) {
-      alert("Please switch to FRONT image first!");
-      return;
-    }
-
+  useEffect(() => {
     try {
-      const compositeUrl = await createCompositeImage(canvas, productImages[0]);
-      setFrontDesignUrl(compositeUrl);
-      // Also save the canvas state
-      const canvasJSON = canvas.toJSON();
-      setFrontCanvasState(canvasJSON);
-      alert("✅ Front design saved!");
-    } catch (err) {
-      console.error('❌ Error saving front design:', err);
-      alert('Failed to save front design.');
+      const raw = localStorage.getItem(designKey);
+      if (raw) {
+        const draft = JSON.parse(raw);
+        frontCanvasRef.current = draft.frontCanvas || null;
+        backCanvasRef.current = draft.backCanvas || null;
+        if (draft.size) setSelectedSize(draft.size);
+        if (draft.quantity) setSelectedQuantity(draft.quantity);
+      }
+    } catch {
+      // Keep an in-memory design if stored JSON cannot be read.
     }
-  };
+    setDraftReady(true);
+  }, [designKey]);
 
-  const handleSaveBackDesign = async () => {
+  useEffect(() => {
     const canvas = fabricRef.current;
-    if (!canvas || canvas.getObjects().length === 0) {
-      alert("Please add some text or logo first!");
+    if (!canvasReady || !draftReady || !canvas || !frontCanvasRef.current) return undefined;
+    let cancelled = false;
+    restoreLock.current = true;
+    loadCanvasState(canvas, frontCanvasRef.current).finally(() => {
+      if (!cancelled) restoreLock.current = false;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canvasReady, draftReady]);
+
+  useEffect(() => {
+    if (!draftReady) return;
+    persistDraft();
+    // Persist size and quantity alongside the latest canvas refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSize, selectedQuantity, draftReady]);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return undefined;
+    const update = () => setScale(Math.min(1, el.clientWidth / CANVAS_W));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [product]);
+
+  const switchSide = async (nextIndex) => {
+    const canvas = fabricRef.current;
+    if (!canvas) {
+      sideRef.current = nextIndex;
+      setCurrentImageIndex(nextIndex);
       return;
     }
-
-    if (currentImageIndex === 0) {
-      alert("Please switch to BACK image first!");
-      return;
-    }
-
-    try {
-      const compositeUrl = await createCompositeImage(canvas, productImages[productImages.length - 1]);
-      setBackDesignUrl(compositeUrl);
-      // Also save the canvas state
-      const canvasJSON = canvas.toJSON();
-      setBackCanvasState(canvasJSON);
-      alert("✅ Back design saved!");
-    } catch (err) {
-      console.error('❌ Error saving back design:', err);
-      alert('Failed to save back design.');
-    }
+    clearTimeout(saveTimer.current);
+    await flushDesign();
+    restoreLock.current = true;
+    canvas.discardActiveObject();
+    canvas.clear();
+    const nextState = nextIndex === 0 ? frontCanvasRef.current : backCanvasRef.current;
+    if (nextState) await loadCanvasState(canvas, nextState);
+    else canvas.renderAll();
+    sideRef.current = nextIndex;
+    setCurrentImageIndex(nextIndex);
+    restoreLock.current = false;
   };
 
   const handleAddToCartClick = async () => {
@@ -481,8 +551,13 @@ function Customize({ onAddToCart }) {
       return;
     }
     
+    await flushDesign();
     const canvas = fabricRef.current;
-    const hasCustomization = canvas && canvas.getObjects().length > 0;
+    const hasCustomization = Boolean(
+      (canvas && canvas.getObjects().length > 0) ||
+      frontCanvasRef.current ||
+      backCanvasRef.current
+    );
     
     if (!hasCustomization) {
       alert("Please add some text or logo first!");
@@ -492,7 +567,7 @@ function Customize({ onAddToCart }) {
     setAdding(true);
 
     try {
-      const compositeDataUrl = await createCompositeImage(canvas, currentImage);
+      const compositeDataUrl = frontDesignRef.current || backDesignRef.current || await createCompositeImage(canvas, currentImage);
       
       const response = await fetch(`${API_BASE_URL}/api/uploads/custom-design`, {
         method: "POST",
@@ -508,17 +583,17 @@ function Customize({ onAddToCart }) {
       }
       
       const normalized = {
-        name: product.title,
-        price: product.price,
-        rating: product.rating?.rate ?? 0,
-        photo: product.image,
+        name: productName,
+        price: productPrice,
+        rating: typeof product.rating === "object" ? (product.rating?.rate ?? 0) : (product.rating ?? 0),
+        photo: product.photo || product.image || productImages[0],
         description: product.description,
-        fakestoreId: product.id,
+        fakestoreId: product.id || product._id,
         customDesignUrl: uploadedUrl,
         isCustomized: true,
         customizationPreview: uploadedUrl,
-        frontDesignUrl: frontDesignUrl || null,
-        backDesignUrl: backDesignUrl || null,
+        frontDesignUrl: frontDesignRef.current || null,
+        backDesignUrl: backDesignRef.current || null,
         ...(isClothing && { size: selectedSize }),
         quantity: selectedQuantity,
       };
@@ -544,12 +619,12 @@ function Customize({ onAddToCart }) {
     }
     
     const normalized = {
-      name: product.title,
-      price: product.price,
-      rating: product.rating?.rate ?? 0,
-      photo: product.image,
+      name: productName,
+      price: productPrice,
+      rating: typeof product.rating === "object" ? (product.rating?.rate ?? 0) : (product.rating ?? 0),
+      photo: product.photo || product.image || productImages[0],
       description: product.description,
-      fakestoreId: product.id,
+      fakestoreId: product.id || product._id,
       customDesignUrl: null,
       isCustomized: false,
       customizationPreview: null,
@@ -570,15 +645,19 @@ function Customize({ onAddToCart }) {
       return;
     }
     
+    await flushDesign();
     const canvas = fabricRef.current;
-    const hasCustomization = canvas && canvas.getObjects().length > 0;
+    const hasCustomization = Boolean(
+      (canvas && canvas.getObjects().length > 0) ||
+      frontCanvasRef.current ||
+      backCanvasRef.current
+    );
     
     if (hasCustomization) {
-      // Buy with customization
       setAdding(true);
 
       try {
-        const compositeDataUrl = await createCompositeImage(canvas, currentImage);
+        const compositeDataUrl = frontDesignRef.current || backDesignRef.current || await createCompositeImage(canvas, currentImage);
         
         const response = await fetch(`${API_BASE_URL}/api/uploads/custom-design`, {
           method: "POST",
@@ -594,17 +673,17 @@ function Customize({ onAddToCart }) {
         }
         
         const normalized = {
-          name: product.title,
-          price: product.price,
-          rating: product.rating?.rate ?? 0,
-          photo: product.image,
+          name: productName,
+          price: productPrice,
+          rating: typeof product.rating === "object" ? (product.rating?.rate ?? 0) : (product.rating ?? 0),
+          photo: product.photo || product.image || productImages[0],
           description: product.description,
-          fakestoreId: product.id,
+          fakestoreId: product.id || product._id,
           customDesignUrl: uploadedUrl,
           isCustomized: true,
           customizationPreview: uploadedUrl,
-          frontDesignUrl: frontDesignUrl || null,
-          backDesignUrl: backDesignUrl || null,
+          frontDesignUrl: frontDesignRef.current || null,
+          backDesignUrl: backDesignRef.current || null,
           ...(isClothing && { size: selectedSize }),
           quantity: selectedQuantity,
         };
@@ -620,12 +699,12 @@ function Customize({ onAddToCart }) {
     } else {
       // Buy without customization
       const normalized = {
-        name: product.title,
-        price: product.price,
-        rating: product.rating?.rate ?? 0,
-        photo: product.image,
+        name: productName,
+        price: productPrice,
+        rating: typeof product.rating === "object" ? (product.rating?.rate ?? 0) : (product.rating ?? 0),
+        photo: product.photo || product.image || productImages[0],
         description: product.description,
-        fakestoreId: product.id,
+        fakestoreId: product.id || product._id,
         customDesignUrl: null,
         isCustomized: false,
         customizationPreview: null,
@@ -639,6 +718,17 @@ function Customize({ onAddToCart }) {
 
 
 
+  if (loadError && !product) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center px-4">
+        <div className="text-center">
+          <p className="text-lg font-semibold text-gray-800 mb-4">{loadError}</p>
+          <button onClick={() => navigate(-1)} className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">Go back</button>
+        </div>
+      </div>
+    );
+  }
+
   if (loading || !product) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
@@ -651,8 +741,8 @@ function Customize({ onAddToCart }) {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-blue-50 to-purple-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-6xl mx-auto bg-white rounded-3xl shadow-2xl p-8">
+    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-blue-50 to-purple-50 py-6 sm:py-12 px-3 sm:px-6 lg:px-8">
+      <div className="max-w-6xl mx-auto bg-white rounded-2xl sm:rounded-3xl shadow-2xl p-4 sm:p-8">
         <div className="flex flex-col md:flex-row gap-8">
           <div className="md:w-1/3 space-y-4">
             <div className="relative w-full h-64 bg-gray-50 rounded-2xl mb-4 flex items-center justify-center overflow-hidden">
@@ -680,11 +770,11 @@ function Customize({ onAddToCart }) {
                 {currentImageIndex === 0 ? '👕 FRONT' : '🔄 BACK'}
               </div>
             </div>
-            <h1 className="text-2xl font-extrabold text-gray-900">{product.title}</h1>
+            <h1 className="text-2xl font-extrabold text-gray-900">{productName}</h1>
             <p className="text-sm text-gray-500 capitalize">{product.category}</p>
             <p className="text-gray-700 text-sm">{product.description}</p>
             <p className="text-2xl font-extrabold text-indigo-700 mt-2">
-              ₹{Number(product.price).toFixed(2)}
+              ₹{productPrice.toFixed(2)}
             </p>
 
             {/* Size and Quantity Selection - Always show in Customize page (admins don't typically access this page) */}
@@ -815,6 +905,11 @@ function Customize({ onAddToCart }) {
               <p className="text-xs text-gray-600 mt-2">💡 Select text on canvas to change its font, color, and size</p>
             </div>
 
+            <p className="text-xs font-semibold text-gray-500 mb-2">
+              {saveStatus === "saving" ? "Saving design..." : saveStatus === "session" ? "Design kept for this visit" : "Front and back save automatically"}
+              {frontDesignUrl ? " · Front ready" : ""}
+              {backDesignUrl ? " · Back ready" : ""}
+            </p>
             <div className="flex flex-wrap gap-2 sm:gap-3 mb-2">
               <button
                 onClick={handleAddText}
@@ -857,21 +952,10 @@ function Customize({ onAddToCart }) {
               >
                 🔄 Back {currentImageIndex > 0 ? '✓' : ''}
               </button>
-              <button
-                onClick={handleSaveFrontDesign}
-                className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold rounded-xl transition whitespace-nowrap ${
-                  frontDesignUrl
-                    ? 'bg-gradient-to-r from-green-500 to-emerald-600 text-white shadow-lg'
-                    : 'bg-white border border-gray-200 text-gray-800 hover:bg-gray-50'
-                }`}
-              >
-                💾 Save Front {frontDesignUrl ? '✓' : ''}
-              </button>
               {frontDesignUrl && (
                 <button
                   onClick={() => {
                     setFrontDesignUrl(null);
-                    setFrontCanvasState(null); // Also clear canvas state
                     // If currently on front side, clear the canvas
                     if (currentImageIndex === 0) {
                       const canvas = fabricRef.current;
@@ -880,28 +964,19 @@ function Customize({ onAddToCart }) {
                         canvas.renderAll();
                       }
                     }
-                    alert('✅ Front design cleared!');
+                    frontCanvasRef.current = null;
+                    frontDesignRef.current = null;
+                    persistDraft();
                   }}
                   className="px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold rounded-xl bg-red-100 text-red-700 hover:bg-red-200 transition whitespace-nowrap border border-red-300"
                 >
                   🗑️ Clear Front
                 </button>
               )}
-              <button
-                onClick={handleSaveBackDesign}
-                className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold rounded-xl transition whitespace-nowrap ${
-                  backDesignUrl
-                    ? 'bg-gradient-to-r from-green-500 to-emerald-600 text-white shadow-lg'
-                    : 'bg-white border border-gray-200 text-gray-800 hover:bg-gray-50'
-                }`}
-              >
-                💾 Save Back {backDesignUrl ? '✓' : ''}
-              </button>
               {backDesignUrl && (
                 <button
                   onClick={() => {
                     setBackDesignUrl(null);
-                    setBackCanvasState(null); // Also clear canvas state
                     // If currently on back side, clear the canvas
                     if (currentImageIndex > 0) {
                       const canvas = fabricRef.current;
@@ -910,7 +985,9 @@ function Customize({ onAddToCart }) {
                         canvas.renderAll();
                       }
                     }
-                    alert('✅ Back design cleared!');
+                    backCanvasRef.current = null;
+                    backDesignRef.current = null;
+                    persistDraft();
                   }}
                   className="px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold rounded-xl bg-red-100 text-red-700 hover:bg-red-200 transition whitespace-nowrap border border-red-300"
                 >
@@ -931,8 +1008,8 @@ function Customize({ onAddToCart }) {
             </div>
 
             {/* Canvas container with extra top padding for buttons */}
-            <div className="border-2 border-dashed border-gray-200 rounded-2xl bg-white flex items-center justify-center p-6 pt-16">
-              <div className="relative w-[520px] max-w-full">
+            <div className="border-2 border-dashed border-gray-200 rounded-2xl bg-white flex items-center justify-center p-3 sm:p-6 pt-16">
+              <div ref={stageRef} className="relative w-full max-w-[520px]">
                 {/* Image indicator badge - positioned outside canvas */}
                 <div className="absolute -top-12 right-0 bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-4 py-2 rounded-full font-bold text-sm shadow-lg flex items-center gap-2 z-20">
                   <span className="text-lg">{currentImageIndex === 0 ? '👕' : '🔄'}</span>
@@ -951,17 +1028,21 @@ function Customize({ onAddToCart }) {
                 </button>
                 
                 {/* Product image as background */}
-                <div className="relative w-full" style={{ aspectRatio: '520/620' }}>
+                <div className="relative w-full" style={{ height: CANVAS_H * scale }}>
+                  <div
+                    className="absolute top-0 left-0"
+                    style={{ width: CANVAS_W, height: CANVAS_H, transform: `scale(${scale})`, transformOrigin: "top left" }}
+                  >
                   <img
                     src={currentImage}
-                    alt={product.title}
+                    alt={productName}
                     className="absolute inset-0 w-full h-full object-contain select-none pointer-events-none opacity-90"
                     draggable={false}
                   />
                   
-                  {/* Fabric canvas overlays the product */}
                   <div className="absolute inset-0">
                     <canvas ref={canvasRef} className="block" />
+                  </div>
                   </div>
                 </div>
               </div>

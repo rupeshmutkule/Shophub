@@ -83,16 +83,12 @@ app.use(session({
 
 app.use(requestLogger);
 
-// Session debug middleware (helps track session issues)
-app.use((req, res, next) => {
-  console.log(`\n🔐 [${req.method}] ${req.path}`);
-  console.log(`   Session ID: ${req.sessionID}`);
-  console.log(`   User: ${req.session.user ? req.session.user.email : 'Guest'}`);
-  console.log(`   UserType: ${req.session.user ? req.session.user.userType : 'N/A'}`);
-  console.log(`   Cookie: ${req.headers.cookie || 'No cookie'}`);
-  console.log(`   Origin: ${req.headers.origin || 'No origin'}`);
-  next();
-});
+if (process.env.NODE_ENV !== 'production') {
+  app.use((req, res, next) => {
+    console.log(`🔐 [${req.method}] ${req.path} user=${req.session.user ? req.session.user.email : 'Guest'}`);
+    next();
+  });
+}
 
 // ------------------ DATABASE ------------------
 connectDB(MONGO_URI);
@@ -106,7 +102,8 @@ app.get('/', (req, res) => {
   });
 });
 
-// Debug endpoint to check session
+// Debug endpoints are development-only. They expose session and customer data.
+if (process.env.NODE_ENV !== 'production') {
 app.get('/api/debug/session', (req, res) => {
   res.json({
     sessionID: req.sessionID,
@@ -145,6 +142,7 @@ app.get('/api/debug/all-orders', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+}
 
 app.use('/api/products', productRoutes);
 app.use('/api/users', userRoutes);
@@ -157,8 +155,14 @@ app.use('/api/razorpay', razorpayRoutes);
 
 // Legacy route for seeding (keeping for backward compatibility)
 app.post('/api/seed', async (req, res) => {
-  const { seedProducts } = await import('./controllers/productController.js');
-  seedProducts(req, res);
+  const { authenticateToken } = await import('./utils/jwt.js');
+  const { requireUserTypes } = await import('./middleware/rbac.js');
+  authenticateToken(req, res, () => {
+    requireUserTypes(['admin', 'host'])(req, res, async () => {
+      const { seedProducts } = await import('./controllers/productController.js');
+      seedProducts(req, res);
+    });
+  });
 });
 
 // Legacy login route (keeping for backward compatibility)

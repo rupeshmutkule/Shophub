@@ -53,11 +53,19 @@ function ProductDetails({ onAddToCart, user }) {
             }
           }
         } catch (e) {
-          // MongoDB fetch failed, try FakeStore
+          // MongoDB fetch failed, try numeric catalog ids only
         }
 
-        // Fallback to FakeStore API
+        if (!/^\d+$/.test(String(id))) {
+          if (!cancelled) setProduct(null);
+          return;
+        }
+
         const res = await fetch(`${FAKESTORE_URL}/${id}`);
+        if (!res.ok) {
+          if (!cancelled) setProduct(null);
+          return;
+        }
         const p = await res.json();
         if (!cancelled) setProduct(p);
       } catch {

@@ -50,7 +50,7 @@ function Navbar({ cartCount = 0, user, onLogout }) {
           </NavLink>
 
           {/* Desktop Menu */}
-          <div className="hidden md:flex items-center gap-2">
+          <div className="hidden xl:flex items-center gap-2">
             <NavLink to="/" className={linkClass}>
               <span className="flex items-center gap-2">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -86,7 +86,7 @@ function Navbar({ cartCount = 0, user, onLogout }) {
           </div>
 
           {/* Right Actions */}
-          <div className="hidden md:flex items-center gap-3">
+          <div className="hidden xl:flex items-center gap-3">
             {/* Cart Link - Show for users and agents only (not admin/host) */}
             {(!user || (user.userType !== 'admin' && user.userType !== 'host')) && (
               <NavLink 
@@ -172,11 +172,11 @@ function Navbar({ cartCount = 0, user, onLogout }) {
                 <div className="flex items-center gap-3 ml-2 pl-3 border-l-2 border-gray-200">
                   <div className="flex items-center gap-2">
                     <div className="w-9 h-9 bg-gradient-to-br from-indigo-600 to-purple-600 rounded-full flex items-center justify-center text-white font-bold shadow-md">
-                      {user.firstName.charAt(0).toUpperCase()}
+                      {(user.firstName || "U").charAt(0).toUpperCase()}
                     </div>
                     <div className="flex flex-col">
                       <span className="text-sm font-bold text-gray-900">
-                        {user.firstName}
+                        {user.firstName || "Account"}
                       </span>
                       <span className="text-xs text-gray-500 capitalize">
                         {user.userType === 'agent' ? 'Agent' : user.userType}
@@ -199,7 +199,7 @@ function Navbar({ cartCount = 0, user, onLogout }) {
           </div>
 
           {/* Mobile Menu Button */}
-          <div className="md:hidden flex items-center gap-2">
+          <div className="xl:hidden flex items-center gap-2">
             {/* Mobile Cart Icon - Show for users and agents only (not admin/host) */}
             {(!user || (user.userType !== 'admin' && user.userType !== 'host')) && (
               <NavLink 
@@ -239,7 +239,7 @@ function Navbar({ cartCount = 0, user, onLogout }) {
 
       {/* Mobile Menu */}
       {isMenuOpen && (
-        <div className="md:hidden bg-white/95 backdrop-blur-md border-t border-gray-200 shadow-2xl animate-slideDown">
+        <div className="xl:hidden bg-white/95 backdrop-blur-md border-t border-gray-200 shadow-2xl animate-slideDown">
           <div className="px-4 py-6 space-y-3 max-h-[calc(100vh-5rem)] overflow-y-auto">
             <NavLink 
               to="/" 
@@ -390,11 +390,11 @@ function Navbar({ cartCount = 0, user, onLogout }) {
                 <div className="space-y-3">
                   <div className="flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-xl">
                     <div className="w-12 h-12 bg-gradient-to-br from-indigo-600 to-purple-600 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-md">
-                      {user.firstName.charAt(0).toUpperCase()}
+                      {(user.firstName || "U").charAt(0).toUpperCase()}
                     </div>
                     <div className="flex flex-col">
                       <span className="text-base font-bold text-gray-900">
-                        {user.firstName}
+                        {user.firstName || "Account"}
                       </span>
                       <span className="text-sm text-gray-600 capitalize">
                         {user.userType === 'agent' ? 'Agent' : user.userType} Account

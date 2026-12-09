@@ -2,24 +2,12 @@ import Order from '../models/Order.js';
 
 export const createOrder = async (req, res) => {
   try {
-    console.log('\n========================================');
-    console.log('🔍 CREATE ORDER - FULL DEBUG TRACE');
-    console.log('========================================');
-    
-    // Log raw request body
-    console.log('\n1️⃣ RAW REQUEST BODY:');
-    console.log('   Items received:', req.body.items?.length || 0);
-    
-    if (req.body.items && req.body.items.length > 0) {
-      console.log('\n2️⃣ FIRST ITEM - RAW FROM FRONTEND:');
-      console.log(JSON.stringify(req.body.items[0], null, 2));
-      
-      console.log('\n3️⃣ IMAGE FIELDS CHECK:');
-      console.log('   item.image:', req.body.items[0].image || '❌ MISSING');
-      console.log('   item.photo:', req.body.items[0].photo || '❌ MISSING');
-      console.log('   item.frontDesignUrl:', req.body.items[0].frontDesignUrl || '❌ MISSING');
-      console.log('   item.backDesignUrl:', req.body.items[0].backDesignUrl || '❌ MISSING');
-      console.log('   item.customizationPreview:', req.body.items[0].customizationPreview || '❌ MISSING');
+    const firstItem = req.body.items?.[0];
+    console.log('🔍 CREATE ORDER items:', req.body.items?.length || 0);
+    if (firstItem) {
+      console.log('   photo:', Boolean(firstItem.photo || firstItem.image));
+      console.log('   frontDesign:', Boolean(firstItem.frontDesignUrl));
+      console.log('   backDesign:', Boolean(firstItem.backDesignUrl));
     }
     
     const orderData = {
@@ -40,14 +28,10 @@ export const createOrder = async (req, res) => {
     console.log('   Order ID:', newOrder._id);
     
     if (newOrder.items && newOrder.items.length > 0) {
-      console.log('\n6️⃣ FIRST ITEM - SAVED IN DATABASE:');
-      console.log(JSON.stringify(newOrder.items[0], null, 2));
-      
-      console.log('\n7️⃣ IMAGE FIELDS IN DATABASE:');
-      console.log('   item.image:', newOrder.items[0].image || '❌ NOT SAVED');
-      console.log('   item.photo:', newOrder.items[0].photo || '❌ NOT SAVED');
-      console.log('   item.frontDesignUrl:', newOrder.items[0].frontDesignUrl || '❌ NOT SAVED');
-      console.log('   item.backDesignUrl:', newOrder.items[0].backDesignUrl || '❌ NOT SAVED');
+      const saved = newOrder.items[0];
+      console.log('   saved photo:', Boolean(saved.photo || saved.image));
+      console.log('   saved front:', Boolean(saved.frontDesignUrl));
+      console.log('   saved back:', Boolean(saved.backDesignUrl));
     }
 
     // Ensure session is saved

@@ -1,16 +1,7 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom';
 import SuccessToast from '../components/SuccessToast';
-import API_BASE_URL from "../config/api";
-
-const FAKESTORE_URL = "https://fakestoreapi.com/products?limit=50";
-
-const mapApiCategoryToStore = (apiCategory) => {
-  if (apiCategory === "men's clothing" || apiCategory === "women's clothing") return "t-shirts";
-  if (apiCategory === "electronics") return "tumblers";
-  if (apiCategory === "jewelery") return "glassware";
-  return "crockery";
-};
+import { fetchProductPage } from '../utils/productApi';
 
 const storeCategoryLabel = (name) => {
   switch (name) {
@@ -23,14 +14,18 @@ const storeCategoryLabel = (name) => {
   }
 };
 
-function Home({ products = [], onAddToCart, user, onProductUpdate }) {
+function Home({ user }) {
   const navigate = useNavigate();
-  const [fakeStoreProducts, setFakeStoreProducts] = React.useState([]);
-  const [mongoProducts, setMongoProducts] = React.useState([]);
-  const [loadingFake, setLoadingFake] = React.useState(true);
+  const [catalog, setCatalog] = React.useState([]);
   const [loadingMongo, setLoadingMongo] = React.useState(true);
   const [selectedCategory, setSelectedCategory] = React.useState('all');
   const [showUpdateToast, setShowUpdateToast] = React.useState(false);
+  const [query, setQuery] = React.useState('');
+  const [search, setSearch] = React.useState('');
+  const [page, setPage] = React.useState(1);
+  const [pages, setPages] = React.useState(1);
+  const [total, setTotal] = React.useState(0);
+  const [loadingMore, setLoadingMore] = React.useState(false);
 
 
 
@@ -51,64 +46,33 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
 
 
   React.useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      setLoadingFake(true);
-      try {
-        const res = await fetch(FAKESTORE_URL);
-        const data = await res.json();
-        if (!cancelled && Array.isArray(data)) {
-          setFakeStoreProducts(data);
-        }
-      } catch {
-        if (!cancelled) setFakeStoreProducts([]);
-      } finally {
-        if (!cancelled) setLoadingFake(false);
-      }
-    };
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    const timer = setTimeout(() => setSearch(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
 
-  // Fetch MongoDB products
   React.useEffect(() => {
     let cancelled = false;
     const loadMongoProducts = async () => {
       setLoadingMongo(true);
       try {
-        const res = await fetch(`${API_BASE_URL}/api/products`);
-        const data = await res.json();
-        if (!cancelled && Array.isArray(data)) {
-          // Transform MongoDB products to match FakeStore format
-          const transformed = data.map(p => {
-            // Get image from multiple possible sources
-            const imageUrl = p.photo || 
-                           (p.images && p.images.length > 0 ? p.images[0].url : null) ||
-                           'https://via.placeholder.com/300?text=No+Image';
-            
-            return {
-              id: p._id,
-              _id: p._id,
-              title: p.name,
-              name: p.name,
-              price: p.price,
-              description: p.description,
-              image: imageUrl,
-              photo: imageUrl,
-              images: p.images || [],
-              rating: { rate: p.rating, count: 0 },
-              category: p.category || 'others', // Use actual product category
-              isCustomizable: p.isCustomizable !== false, // Default to true if not specified
-              isMongoProduct: true
-            };
-          });
-          setMongoProducts(transformed);
+        const data = await fetchProductPage({
+          page: 1,
+          limit: 12,
+          q: search,
+          category: selectedCategory,
+        });
+        if (!cancelled) {
+          setCatalog(data.products);
+          setPage(data.page);
+          setPages(data.pages);
+          setTotal(data.total);
         }
       } catch (err) {
-        console.error('Error loading MongoDB products:', err);
-        if (!cancelled) setMongoProducts([]);
+        console.error('Error loading products:', err);
+        if (!cancelled) {
+          setCatalog([]);
+          setTotal(0);
+        }
       } finally {
         if (!cancelled) setLoadingMongo(false);
       }
@@ -117,47 +81,30 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
     return () => {
       cancelled = true;
     };
-  }, [onProductUpdate]);
+  }, [search, selectedCategory]);
 
-  // Combine all products
-  const allProducts = React.useMemo(() => {
-    return [...fakeStoreProducts, ...mongoProducts];
-  }, [fakeStoreProducts, mongoProducts]);
-
-  const byStoreCategory = React.useMemo(() => {
-    const grouped = {
-      "t-shirts": [],
-      tumblers: [],
-      glassware: [],
-      crockery: [],
-      cups: [],
-      others: [],
-    };
-    allProducts.forEach((p) => {
-      // MongoDB products use their category field
-      if (p.isMongoProduct) {
-        const category = p.category || 'others';
-        if (grouped[category]) {
-          grouped[category].push(p);
-        } else {
-          grouped.others.push(p);
-        }
-      } else {
-        // FakeStore API products use mapped categories
-        const key = mapApiCategoryToStore(p.category);
-        if (grouped[key]) grouped[key].push(p);
-      }
-    });
-    return grouped;
-  }, [allProducts]);
-
-  // Filtered products based on selected category
-  const filteredProducts = React.useMemo(() => {
-    if (selectedCategory === 'all') {
-      return allProducts;
+  const loadMore = async () => {
+    if (loadingMore || page >= pages) return;
+    setLoadingMore(true);
+    try {
+      const data = await fetchProductPage({
+        page: page + 1,
+        limit: 12,
+        q: search,
+        category: selectedCategory,
+      });
+      setCatalog((prev) => [...prev, ...data.products]);
+      setPage(data.page);
+      setPages(data.pages);
+      setTotal(data.total);
+    } catch (err) {
+      console.error('Error loading more products:', err);
+    } finally {
+      setLoadingMore(false);
     }
-    return byStoreCategory[selectedCategory] || [];
-  }, [selectedCategory, allProducts, byStoreCategory]);
+  };
+
+  const filteredProducts = catalog;
 
   const categories = [
     { id: 'all', name: 'All Products', icon: '🛍️' },
@@ -170,16 +117,16 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-blue-50 to-purple-50 py-12 px-4 sm:px-6 lg:px-8 relative">
+    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-blue-50 to-purple-50 py-6 sm:py-12 px-3 sm:px-6 lg:px-8 relative">
       <div className="max-w-7xl mx-auto">
         {/* Enhanced Banner Section */}
-        <div className="relative bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 rounded-3xl p-8 mb-10 text-white text-center shadow-2xl overflow-hidden">
+        <div className="relative bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 rounded-2xl sm:rounded-3xl p-6 sm:p-8 mb-8 text-white text-center shadow-2xl overflow-hidden">
           {/* Decorative Elements */}
           <div className="absolute top-0 left-0 w-40 h-40 bg-white opacity-10 rounded-full -translate-x-20 -translate-y-20"></div>
           <div className="absolute bottom-0 right-0 w-60 h-60 bg-white opacity-10 rounded-full translate-x-20 translate-y-20"></div>
           
           <div className="relative z-10">
-            <h1 className="text-4xl md:text-5xl font-extrabold mb-3 tracking-tight">
+            <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold mb-3 tracking-tight">
               Welcome to <span className="text-yellow-300">ShopHub</span>
             </h1>
             <p className="text-lg md:text-xl text-purple-100 max-w-2xl mx-auto font-light">
@@ -191,7 +138,7 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
         {/* Category Filter Section */}
         <div className="mb-8">
           <h2 className="text-2xl font-bold text-gray-800 mb-4">Shop by Category</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3 sm:gap-4">
             {categories.map((category) => (
               <button
                 key={category.id}
@@ -203,7 +150,7 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
                   }
                 }}
                 className={`
-                  relative overflow-hidden rounded-2xl p-6 transition-all duration-300 transform hover:scale-105 hover:shadow-xl
+                  relative overflow-hidden rounded-2xl p-4 sm:p-6 transition-all duration-300 hover:shadow-xl
                   ${selectedCategory === category.id 
                     ? 'bg-gradient-to-br from-indigo-600 to-purple-600 text-white shadow-lg scale-105' 
                     : 'bg-white text-gray-800 shadow-md hover:shadow-lg'
@@ -234,12 +181,24 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
                 {selectedCategory === 'all' ? 'All Products' : storeCategoryLabel(selectedCategory)}
               </h2>
               <p className="text-sm text-gray-500 mt-1">
-                {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'} found
+                {total} {total === 1 ? 'product' : 'products'} found
               </p>
             </div>
           </div>
 
-          {loadingFake || loadingMongo ? (
+          <div className="mb-6">
+            <label htmlFor="home-search" className="sr-only">Search products</label>
+            <input
+              id="home-search"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search products"
+              className="w-full px-4 py-3 border-2 border-gray-200 rounded-xl bg-white shadow-sm focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          {loadingMongo ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">
               {Array.from({ length: 12 }).map((_, i) => (
                 <div
@@ -263,7 +222,8 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
               <p className="text-gray-500">Try selecting a different category</p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">{filteredProducts.map((product) => (
+            <>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">{filteredProducts.map((product) => (
                     <div 
                       key={product.id} 
                       onClick={() => handleCardClick(product)}
@@ -273,7 +233,7 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
                 <div className="absolute inset-0 bg-gradient-to-br from-indigo-500/0 to-purple-500/0 group-hover:from-indigo-500/5 group-hover:to-purple-500/5 transition-all duration-500 z-10 pointer-events-none"></div>
                 
                 {/* Product Image Container */}
-                <div className="relative h-56 overflow-hidden bg-gradient-to-br from-gray-100 to-gray-200">
+                <div className="relative h-40 sm:h-56 overflow-hidden bg-gradient-to-br from-gray-100 to-gray-200">
                   <img
                     src={product.image || product.photo || 'https://via.placeholder.com/300?text=No+Image'}
                     loading="lazy"
@@ -302,9 +262,9 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
                 </div>
 
                 {/* Product Info */}
-                <div className="p-5 flex flex-col">
+                <div className="p-3 sm:p-5 flex flex-col">
                   {/* Product Name */}
-                  <h3 className="text-lg font-bold text-gray-900 mb-2 line-clamp-1 group-hover:text-indigo-600 transition-colors duration-300" title={product.title || product.name}>
+                  <h3 className="text-sm sm:text-lg font-bold text-gray-900 mb-2 line-clamp-2 group-hover:text-indigo-600 transition-colors duration-300" title={product.title || product.name}>
                     {product.title || product.name}
                   </h3>
                   
@@ -318,7 +278,7 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
                     <div className="flex items-center justify-between pt-3 border-t border-gray-100">
                       <div>
                         <p className="text-xs text-gray-500 font-medium mb-1">Price</p>
-                        <span className="text-2xl font-extrabold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">
+                        <span className="text-lg sm:text-2xl font-extrabold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">
                           ₹{Number(product.price).toFixed(2)}
                         </span>
                       </div>
@@ -355,6 +315,18 @@ function Home({ products = [], onAddToCart, user, onProductUpdate }) {
               </div>
                   ))}
                 </div>
+                {page < pages && (
+                  <div className="mt-8 flex justify-center">
+                    <button
+                      onClick={loadMore}
+                      disabled={loadingMore}
+                      className="px-6 py-3 rounded-xl bg-white border-2 border-indigo-200 text-indigo-700 font-bold hover:border-indigo-500 disabled:opacity-60"
+                    >
+                      {loadingMore ? 'Loading...' : 'Load more products'}
+                    </button>
+                  </div>
+                )}
+            </>
               )}
         </section>
       </div>
