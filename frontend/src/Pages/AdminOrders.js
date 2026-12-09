@@ -41,6 +41,13 @@ function AdminOrders() {
   const [orderToDelete, setOrderToDelete] = useState(null);
   const [designModal, setDesignModal] = useState(null);
   const [designIndex, setDesignIndex] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [totalOrders, setTotalOrders] = useState(0);
+  const [counts, setCounts] = useState({});
+  const [revenue, setRevenue] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   const showToast = (message, type = 'info') => {
     setToast({ message, type });
@@ -51,24 +58,53 @@ function AdminOrders() {
   };
 
   useEffect(() => {
-    fetchOrders();
-    // Scroll to top when page loads
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const fetchOrders = () => {
-    authFetch(`/api/orders`)
-      .then(res => res.json())
-      .then(data => {
-        setOrders(Array.isArray(data) ? data : []);
-        setLoading(false);
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    setLoading(true);
+    setLoadError('');
+    const status = filterStatus === 'all' ? '' : `&status=${encodeURIComponent(filterStatus)}`;
+    authFetch(`/api/orders?page=${page}&limit=12${status}`, { signal: controller.signal })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Could not load orders');
+        if (cancelled) return;
+        setOrders(data.orders || []);
+        setPages(data.pages || 1);
+        setTotalOrders(data.total || 0);
+        setCounts(data.counts || {});
+        setRevenue(data.revenue || 0);
       })
-      .catch(err => {
-        if (process.env.NODE_ENV === 'development') {
-          console.error("Error fetching orders:", err);
-        }
-        setLoading(false);
+      .catch((err) => {
+        if (cancelled) return;
+        setOrders([]);
+        setLoadError(err.name === 'AbortError' ? 'Orders are taking too long. Please try again.' : (err.message || 'Could not load orders'));
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        if (!cancelled) setLoading(false);
       });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [page, filterStatus, reloadKey]);
+
+  const fetchOrders = () => setReloadKey((n) => n + 1);
+
+  const openDesign = async (order, index) => {
+    try {
+      const res = await authFetch(`/api/orders/${order._id}`);
+      const full = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(full.error || 'Could not load design');
+      const item = full.items?.[index];
+      if (item?.frontDesignUrl || item?.backDesignUrl) {
+        setDesignModal(item);
+        setDesignIndex(0);
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not load design', 'error');
+    }
   };
 
   const handlePermanentDelete = (id) => {
@@ -153,19 +189,17 @@ function AdminOrders() {
       .catch(() => showToast("Error updating status", "error"));
   };
 
-  const filteredOrders = filterStatus === 'all'
-    ? orders
-    : orders.filter(order => normalizeStatus(order.status) === filterStatus);
+  const filteredOrders = orders;
 
+  const allCount = Object.values(counts).reduce((sum, n) => sum + Number(n || 0), 0);
   const stats = {
-    total: orders.length,
-    order_received: orders.filter(o => normalizeStatus(o.status) === 'order_received').length,
-    in_production: orders.filter(o => normalizeStatus(o.status) === 'in_production').length,
-    shipped: orders.filter(o => normalizeStatus(o.status) === 'shipped').length,
-    delivered: orders.filter(o => normalizeStatus(o.status) === 'delivered').length,
-    totalRevenue: orders
-      .filter(o => (o.payment?.status === 'paid' || o.payment?.status === 'partially_refunded'))
-      .reduce((sum, o) => sum + Number(o.payment?.amount ?? o.total ?? 0), 0)
+    total: allCount || totalOrders,
+    order_received: (counts.order_received || 0) + (counts.pending || 0),
+    in_production: counts.in_production || 0,
+    shipped: counts.shipped || 0,
+    delivered: counts.delivered || 0,
+    cancelled: counts.cancelled || 0,
+    totalRevenue: revenue
   };
 
   if (loading) {
@@ -262,17 +296,17 @@ function AdminOrders() {
         <div className="bg-white rounded-2xl shadow-lg p-2 mb-8 w-full overflow-x-auto">
           <div className="flex gap-2 min-w-max">
             <button
-              onClick={() => setFilterStatus('all')}
+              onClick={() => { setPage(1); setFilterStatus('all'); }}
               className={`px-4 sm:px-6 py-2 sm:py-3 rounded-xl font-bold text-xs sm:text-sm transition-all duration-300 whitespace-nowrap ${
                 filterStatus === 'all'
                   ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md'
                   : 'text-gray-700 hover:bg-gray-100'
               }`}
             >
-              All ({orders.length})
+              All ({stats.total})
             </button>
             <button
-              onClick={() => setFilterStatus('order_received')}
+              onClick={() => { setPage(1); setFilterStatus('order_received'); }}
               className={`px-4 sm:px-6 py-2 sm:py-3 rounded-xl font-bold text-xs sm:text-sm transition-all duration-300 whitespace-nowrap ${
                 filterStatus === 'order_received'
                   ? 'bg-gradient-to-r from-yellow-500 to-orange-500 text-white shadow-md'
@@ -282,7 +316,7 @@ function AdminOrders() {
               Received ({stats.order_received})
             </button>
             <button
-              onClick={() => setFilterStatus('in_production')}
+              onClick={() => { setPage(1); setFilterStatus('in_production'); }}
               className={`px-4 sm:px-6 py-2 sm:py-3 rounded-xl font-bold text-xs sm:text-sm transition-all duration-300 whitespace-nowrap ${
                 filterStatus === 'in_production'
                   ? 'bg-gradient-to-r from-green-500 to-emerald-600 text-white shadow-md'
@@ -292,7 +326,7 @@ function AdminOrders() {
               Production ({stats.in_production})
             </button>
             <button
-              onClick={() => setFilterStatus('shipped')}
+              onClick={() => { setPage(1); setFilterStatus('shipped'); }}
               className={`px-4 sm:px-6 py-2 sm:py-3 rounded-xl font-bold text-xs sm:text-sm transition-all duration-300 whitespace-nowrap ${
                 filterStatus === 'shipped'
                   ? 'bg-gradient-to-r from-violet-600 to-purple-700 text-white shadow-md'
@@ -302,19 +336,25 @@ function AdminOrders() {
               Shipped ({stats.shipped})
             </button>
             <button
-              onClick={() => setFilterStatus('cancelled')}
+              onClick={() => { setPage(1); setFilterStatus('cancelled'); }}
               className={`px-4 sm:px-6 py-2 sm:py-3 rounded-xl font-bold text-xs sm:text-sm transition-all duration-300 whitespace-nowrap ${
                 filterStatus === 'cancelled'
                   ? 'bg-gradient-to-r from-red-600 to-red-700 text-white shadow-md'
                   : 'text-gray-700 hover:bg-gray-100'
               }`}
             >
-              Cancelled ({orders.filter(o => normalizeStatus(o.status) === 'cancelled').length})
+              Cancelled ({stats.cancelled})
             </button>
           </div>
         </div>
 
         {/* Orders List */}
+        {loadError && (
+          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {loadError}
+            <button onClick={fetchOrders} className="ml-3 font-bold underline">Retry</button>
+          </div>
+        )}
         {filteredOrders.length === 0 ? (
           <div className="bg-white rounded-3xl shadow-lg p-16 text-center">
             <div className="w-24 h-24 bg-gradient-to-br from-gray-100 to-gray-200 rounded-full flex items-center justify-center mx-auto mb-6">
@@ -456,9 +496,8 @@ function AdminOrders() {
                                 height="96"
                                 className="w-24 h-24 object-contain rounded-xl shadow-md bg-white cursor-pointer hover:scale-105 transition-transform"
                                 onClick={() => {
-                                  if (item.isCustomized && (item.frontDesignUrl || item.backDesignUrl)) {
-                                    setDesignModal(item);
-                                    setDesignIndex(0);
+                                  if (item.isCustomized && (item.hasFrontDesign || item.hasBackDesign || item.frontDesignUrl || item.backDesignUrl)) {
+                                    openDesign(order, idx);
                                   } else {
                                     const imageUrl = item.customizationPreview || item.customDesignUrl || item.photo || item.image;
                                     if (imageUrl) {
@@ -476,7 +515,7 @@ function AdminOrders() {
                                   CUSTOM
                                 </div>
                               )}
-                              {item.isCustomized && (item.frontDesignUrl || item.backDesignUrl) && (
+                              {item.isCustomized && (item.hasFrontDesign || item.hasBackDesign || item.frontDesignUrl || item.backDesignUrl) && (
                                 <div className="absolute -bottom-2 -right-2 bg-indigo-600 text-white text-xs font-bold px-2 py-1 rounded-full shadow-lg cursor-pointer hover:bg-indigo-700">
                                   👀
                                 </div>
@@ -494,15 +533,12 @@ function AdminOrders() {
                               <p className="text-sm text-gray-600 mb-3 line-clamp-2">
                                 {item.description || 'No description available'}
                               </p>
-                              {item.isCustomized && (item.customizationPreview || item.customDesignUrl || item.frontDesignUrl || item.backDesignUrl) && (
+                              {item.isCustomized && (item.hasFrontDesign || item.hasBackDesign || item.customizationPreview || item.customDesignUrl || item.frontDesignUrl || item.backDesignUrl) && (
                                 <div className="mb-3 p-3 bg-purple-50 rounded-lg border border-purple-200">
                                   <p className="text-xs font-bold text-purple-700 mb-1">🎨 Customer Design:</p>
-                                  {item.frontDesignUrl || item.backDesignUrl ? (
+                                  {item.hasFrontDesign || item.hasBackDesign || item.frontDesignUrl || item.backDesignUrl ? (
                                     <button
-                                      onClick={() => {
-                                        setDesignModal(item);
-                                        setDesignIndex(0);
-                                      }}
+                                      onClick={() => openDesign(order, idx)}
                                       className="text-xs text-indigo-600 hover:text-indigo-800 underline font-semibold"
                                     >
                                       View Front & Back Designs →
@@ -597,6 +633,13 @@ function AdminOrders() {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+        {pages > 1 && (
+          <div className="mt-8 flex items-center justify-center gap-4">
+            <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)} className="px-4 py-2 rounded-lg bg-white border font-semibold disabled:opacity-40">Previous</button>
+            <span className="text-sm font-semibold">Page {page} of {pages}</span>
+            <button disabled={page >= pages} onClick={() => setPage((p) => p + 1)} className="px-4 py-2 rounded-lg bg-white border font-semibold disabled:opacity-40">Next</button>
           </div>
         )}
       </div>

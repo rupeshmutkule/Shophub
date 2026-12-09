@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import { normalizeEmail } from '../services/orderLinkService.js';
 
@@ -103,26 +104,104 @@ export const getOrders = async (req, res) => {
     }
 
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 50);
-    const paged = req.query.page != null;
-
-    const ordersQuery = Order.find(query).sort({ createdAt: -1 });
-    if (paged) {
-      const [orders, total] = await Promise.all([
-        ordersQuery.skip((page - 1) * limit).limit(limit).lean(),
-        Order.countDocuments(query),
-      ]);
-      return res.json({
-        orders,
-        page,
-        limit,
-        total,
-        pages: Math.max(1, Math.ceil(total / limit)),
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 12, 1), 20);
+    if (query.$or) {
+      query.$or = query.$or.map((clause) => {
+        if (!clause.userId || !mongoose.Types.ObjectId.isValid(String(clause.userId))) return clause;
+        return { ...clause, userId: new mongoose.Types.ObjectId(String(clause.userId)) };
       });
     }
 
-    const orders = await ordersQuery.lean();
-    res.json(orders);
+    if (isStaff && req.query.status && req.query.status !== 'all') {
+      query.status = req.query.status === 'order_received'
+        ? { $in: ['order_received', 'pending'] }
+        : req.query.status;
+    }
+
+    const httpImage = (field) => ({
+      $cond: [
+        { $eq: [{ $substrBytes: [{ $ifNull: [`$$item.${field}`, ''] }, 0, 4] }, 'http'] },
+        `$$item.${field}`,
+        '',
+      ],
+    });
+
+    const [orders, total, grouped] = await Promise.all([
+      Order.aggregate([
+        { $match: query },
+        { $sort: { createdAt: -1 } },
+        { $skip: (page - 1) * limit },
+        { $limit: limit },
+        {
+          $project: {
+            customerName: 1,
+            email: 1,
+            phone: 1,
+            address: 1,
+            city: 1,
+            zip: 1,
+            total: 1,
+            status: 1,
+            createdAt: 1,
+            cancellationReason: 1,
+            cancelledBy: 1,
+            cancelledAt: 1,
+            payment: {
+              status: '$payment.status',
+              provider: '$payment.provider',
+              amount: '$payment.amount',
+            },
+            tracking: {
+              trackingId: '$tracking.trackingId',
+              carrier: '$tracking.carrier',
+              trackingUrl: '$tracking.trackingUrl',
+            },
+            items: {
+              $map: {
+                input: { $ifNull: ['$items', []] },
+                as: 'item',
+                in: {
+                  name: '$$item.name',
+                  title: '$$item.title',
+                  price: '$$item.price',
+                  quantity: '$$item.quantity',
+                  size: '$$item.size',
+                  isCustomized: '$$item.isCustomized',
+                  productId: '$$item.productId',
+                  hasFrontDesign: { $ne: [{ $substrBytes: [{ $ifNull: ['$$item.frontDesignUrl', ''] }, 0, 1] }, ''] },
+                  hasBackDesign: { $ne: [{ $substrBytes: [{ $ifNull: ['$$item.backDesignUrl', ''] }, 0, 1] }, ''] },
+                  photo: httpImage('photo'),
+                  image: httpImage('image'),
+                },
+              },
+            },
+          },
+        },
+      ]).option({ maxTimeMS: 8000 }),
+      Order.countDocuments(query).maxTimeMS(8000),
+      isStaff
+        ? Order.aggregate([
+            { $group: { _id: '$status', count: { $sum: 1 }, revenue: { $sum: { $cond: [{ $in: ['$payment.status', ['paid', 'partially_refunded']] }, { $ifNull: ['$payment.amount', '$total'] }, 0] } } } },
+          ]).option({ maxTimeMS: 8000 })
+        : Promise.resolve(null),
+    ]);
+
+    const counts = {};
+    let revenue = 0;
+    (grouped || []).forEach((row) => {
+      counts[row._id || 'unknown'] = row.count;
+      revenue += row.revenue || 0;
+    });
+
+    res.json({
+      orders,
+      page,
+      limit,
+      total,
+      pages: Math.max(1, Math.ceil(total / limit)),
+      counts,
+      revenue,
+    });
   } catch (err) {
     console.error('❌ Error fetching orders:', err);
     res.status(500).json({ error: err.message });

@@ -39,6 +39,14 @@ export const authenticateToken = (req, res, next) => {
   next();
 };
 
+// A stale bearer token must not block a valid session cookie.
+export const optionalAuthenticate = (req, res, next) => {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  req.user = token ? verifyToken(token) : null;
+  next();
+};
+
 // Middleware to require authentication
 export const requireAuth = (req, res, next) => {
   const authHeader = req.headers['authorization'];

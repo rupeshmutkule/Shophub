@@ -8,13 +8,13 @@ import {
   cancelOrderByUser,
   cancelOrderByAdmin,
 } from '../controllers/orderController.js';
-import { authenticateToken } from '../utils/jwt.js';
+import { authenticateToken, optionalAuthenticate } from '../utils/jwt.js';
 
 const router = express.Router();
 
 router.post('/', createOrder);
-router.get('/', authenticateToken, getOrders);
-router.get('/:id', getOrderById);
+router.get('/', optionalAuthenticate, getOrders);
+router.get('/:id', optionalAuthenticate, getOrderById);
 router.delete('/:id', authenticateToken, cancelOrder);
 router.patch('/:id/status', authenticateToken, updateOrderStatus); // Add JWT auth
 router.patch('/:id/cancel', cancelOrderByUser);

@@ -19,6 +19,8 @@ function YourOrders({ user }) {
   const [designIndex, setDesignIndex] = useState(0);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   const showToast = (message, type = 'info') => {
     setToast({ message, type });
@@ -29,27 +31,63 @@ function YourOrders({ user }) {
   };
 
   useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
     setLoading(true);
-    
-    // Scroll to top when page loads
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    
-    // Build URL with email query param if user is logged in
-    authFetch(`/api/orders?page=${page}&limit=8`)
-      .then(res => res.json())
-      .then(data => {
-        const list = Array.isArray(data) ? data : (data.orders || []);
-        setOrders(list);
+    setLoadError('');
+
+    authFetch(`/api/orders?page=${page}&limit=8`, { signal: controller.signal })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Could not load orders');
+        if (cancelled) return;
+        setOrders(Array.isArray(data) ? data : (data.orders || []));
         setPages(data.pages || 1);
-        setLoading(false);
       })
-      .catch(err => {
-        if (process.env.NODE_ENV === 'development') {
-          console.error("Error fetching orders:", err);
-        }
-        setLoading(false);
+      .catch((err) => {
+        if (cancelled) return;
+        setOrders([]);
+        setLoadError(err.name === 'AbortError' ? 'Orders are taking too long. Please try again.' : (err.message || 'Could not load orders'));
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        if (!cancelled) setLoading(false);
       });
-  }, [user, page]);
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [user, page, reloadKey]);
+
+  const openInvoice = async (order) => {
+    try {
+      const res = await authFetch(`/api/orders/${order._id}`);
+      const full = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(full.error || 'Could not load invoice');
+      downloadInvoice(full);
+    } catch (err) {
+      setToast({ message: err.message || 'Could not load invoice', type: 'error' });
+    }
+  };
+
+  const openDesign = async (order, index) => {
+    try {
+      const res = await authFetch(`/api/orders/${order._id}`);
+      const full = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(full.error || 'Could not load design');
+      const item = full.items?.[index];
+      if (item?.frontDesignUrl || item?.backDesignUrl) {
+        setDesignModal(item);
+        setDesignIndex(0);
+      } else if (item?.customizationPreview || item?.customDesignUrl) {
+        setImageModal(item.customizationPreview || item.customDesignUrl);
+      }
+    } catch (err) {
+      setToast({ message: err.message || 'Could not load design', type: 'error' });
+    }
+  };
 
   const handleCancel = (id) => {
     setCancelModal(id);
@@ -143,7 +181,7 @@ function YourOrders({ user }) {
     }
   };
 
-  if (loading) return <div className="text-center py-20">Loading orders...</div>;
+  if (loading) return <div className="text-center py-20 text-gray-600">Loading your orders...</div>;
 
   return (
     <div className="min-h-screen bg-gray-50 py-6 sm:py-10 px-4">
@@ -151,6 +189,12 @@ function YourOrders({ user }) {
       
       <div className="max-w-4xl mx-auto">
         <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-6 sm:mb-8">Your Orders</h1>
+        {loadError && (
+          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {loadError}
+            <button onClick={() => setReloadKey((n) => n + 1)} className="ml-3 font-bold underline">Retry</button>
+          </div>
+        )}
         
         {orders.length === 0 ? (
           <div className="bg-white rounded-lg shadow p-6 sm:p-8 text-center text-gray-500">
@@ -187,7 +231,7 @@ function YourOrders({ user }) {
                     <div className="flex items-center justify-between sm:flex-col sm:items-end gap-2 sm:gap-3">
                       <p className="text-lg sm:text-xl font-bold text-green-600">₹{Number(order.total || 0).toFixed(2)}</p>
                       <button
-                        onClick={() => downloadInvoice(order)}
+                        onClick={() => openInvoice(order)}
                         className="text-xs sm:text-sm text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-bold px-3 py-1.5 rounded-lg"
                       >
                         Invoice
@@ -249,9 +293,8 @@ function YourOrders({ user }) {
                                  height="48"
                                  className="w-10 h-10 sm:w-12 sm:h-12 object-contain rounded bg-white border border-gray-200 cursor-pointer hover:scale-110 transition-transform"
                                  onClick={() => {
-                                   if (item.isCustomized && (item.frontDesignUrl || item.backDesignUrl)) {
-                                     setDesignModal(item);
-                                     setDesignIndex(0);
+                                   if (item.isCustomized && (item.hasFrontDesign || item.hasBackDesign || item.frontDesignUrl || item.backDesignUrl)) {
+                                     openDesign(order, idx);
                                    } else {
                                      const imageUrl = getOrderItemImage(item);
                                      if (imageUrl) {
@@ -266,7 +309,7 @@ function YourOrders({ user }) {
                                    CUSTOM
                                  </div>
                                )}
-                               {item.isCustomized && (item.frontDesignUrl || item.backDesignUrl) && (
+                               {item.isCustomized && (item.hasFrontDesign || item.hasBackDesign || item.frontDesignUrl || item.backDesignUrl) && (
                                  <div className="absolute -bottom-1 -right-1 bg-indigo-600 text-white text-[8px] sm:text-[10px] font-bold px-1 py-0.5 rounded-full shadow-md">
                                    👀
                                  </div>
@@ -279,26 +322,12 @@ function YourOrders({ user }) {
                                    <span className="inline-block bg-purple-100 text-purple-700 text-[10px] sm:text-xs font-bold px-1.5 sm:px-2 py-0.5 rounded-full">
                                      ✨ Customized
                                    </span>
-                                   {(item.frontDesignUrl || item.backDesignUrl || item.customizationPreview || item.customDesignUrl) && (
+                                   {(item.hasFrontDesign || item.hasBackDesign || item.frontDesignUrl || item.backDesignUrl) && (
                                      <button
-                                       onClick={() => {
-                                         console.log('📋 View Design button clicked:', {
-                                           name: item.name,
-                                           hasFrontDesign: !!item.frontDesignUrl,
-                                           hasBackDesign: !!item.backDesignUrl,
-                                           frontDesignUrl: item.frontDesignUrl,
-                                           backDesignUrl: item.backDesignUrl
-                                         });
-                                         if (item.frontDesignUrl || item.backDesignUrl) {
-                                           setDesignModal(item);
-                                           setDesignIndex(0);
-                                         } else {
-                                           setImageModal(item.customizationPreview || item.customDesignUrl);
-                                         }
-                                       }}
+                                       onClick={() => openDesign(order, idx)}
                                        className="ml-1 sm:ml-2 text-[10px] sm:text-xs text-indigo-600 hover:text-indigo-800 underline font-semibold"
                                      >
-                                       {item.frontDesignUrl || item.backDesignUrl ? 'View' : 'View'}
+                                       View
                                      </button>
                                    )}
                                  </div>
