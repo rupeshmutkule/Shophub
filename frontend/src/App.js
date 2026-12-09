@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef, lazy, Suspense } from "react";
-import { Routes, Route, useNavigate } from "react-router-dom";
+import { useState, useEffect, useRef, lazy, Suspense, Component } from "react";
+import { Routes, Route, useNavigate, useLocation } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
 import ScrollToTop from "./components/ScrollToTop";
@@ -9,7 +9,8 @@ import {
   loadCartFromStorage, 
   saveCartToStorage, 
   clearCartFromStorage, 
-  getUniqueProductsCount 
+  getUniqueProductsCount,
+  mergeCarts,
 } from "./utils/cartUtils";
 
 // Eager load critical pages
@@ -36,7 +37,39 @@ const YourOrders = lazy(() => import("./Pages/YourOrders"));
 const About = lazy(() => import("./Pages/About"));
 const Mission = lazy(() => import("./Pages/Mission"));
 
+class PageErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="min-h-[50vh] flex items-center justify-center px-4">
+          <div className="max-w-md text-center">
+            <h1 className="text-xl font-bold text-gray-900 mb-2">This page could not be shown</h1>
+            <p className="text-sm text-gray-600 mb-4">{this.state.error.message}</p>
+            <button
+              onClick={() => this.setState({ error: null })}
+              className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold"
+            >
+              Try again
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function App() {
+  const location = useLocation();
   const [user, setUser] = useState(() => {
     try { 
       return JSON.parse(localStorage.getItem('user'));
@@ -83,12 +116,8 @@ function App() {
 
   const navigate = useNavigate();
 
-  const handleLogin = (userData, token) => {
-    // Store user data and JWT token
+  const handleLogin = (userData) => {
     localStorage.setItem('user', JSON.stringify(userData));
-    if (token) {
-      localStorage.setItem('token', token);
-    }
     setUser(userData);
     navigate('/');
   };
@@ -126,7 +155,18 @@ function App() {
 
   // Load cart from localStorage on mount (guest or user-specific)
   useEffect(() => {
-    setCart(loadCartFromStorage(user));
+    if (user?.email) {
+      const guestCart = loadCartFromStorage(null);
+      const userCart = loadCartFromStorage(user);
+      const merged = guestCart.length ? mergeCarts(userCart, guestCart) : userCart;
+      if (guestCart.length) {
+        saveCartToStorage(merged, user);
+        clearCartFromStorage(null);
+      }
+      setCart(merged);
+    } else {
+      setCart(loadCartFromStorage(null));
+    }
     isInitialLoad.current = true;
   }, [user]);
 
@@ -185,6 +225,7 @@ function App() {
       <ScrollToTop />
 
       <Suspense fallback={<LoadingSpinner />}>
+        <PageErrorBoundary>
         <Routes>
           <Route path="/" element={<Home user={user} />} />
           <Route path="/login" element={<Login onLogin={handleLogin} />} />
@@ -211,9 +252,10 @@ function App() {
           <Route path="/yourorders" element={<YourOrders user={user} />} />
           <Route path="/account/orders" element={<YourOrders user={user} />} />
         </Routes>
+        </PageErrorBoundary>
       </Suspense>
 
-      <Footer />
+      {location.pathname !== "/placeorder" && <Footer />}
     </>
   );
 }

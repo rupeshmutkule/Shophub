@@ -1,19 +1,42 @@
 import Order from '../models/Order.js';
+import { normalizeEmail } from '../services/orderLinkService.js';
+
+function authUser(req) {
+  return (req.user && req.user.id && req.user) || req.session?.user || null;
+}
+
+function sameEmail(a, b) {
+  return normalizeEmail(a) && normalizeEmail(a) === normalizeEmail(b);
+}
 
 export const createOrder = async (req, res) => {
   try {
-    const firstItem = req.body.items?.[0];
-    console.log('🔍 CREATE ORDER items:', req.body.items?.length || 0);
-    if (firstItem) {
-      console.log('   photo:', Boolean(firstItem.photo || firstItem.image));
-      console.log('   frontDesign:', Boolean(firstItem.frontDesignUrl));
-      console.log('   backDesign:', Boolean(firstItem.backDesignUrl));
+    const email = normalizeEmail(req.body.email);
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ error: 'A valid email is required' });
     }
-    
+    if (!req.body.customerName || !String(req.body.customerName).trim()) {
+      return res.status(400).json({ error: 'Name is required' });
+    }
+    if (!Array.isArray(req.body.items) || req.body.items.length === 0) {
+      return res.status(400).json({ error: 'Order must include at least one item' });
+    }
+
+    const actor = authUser(req);
     const orderData = {
       ...req.body,
+      email,
       sessionId: req.sessionID,
     };
+    delete orderData.userId;
+    delete orderData.placedByType;
+
+    if (actor?.id) {
+      orderData.userId = actor.id;
+      orderData.placedByType = actor.userType === 'agent' ? 'agent' : 'user';
+    } else {
+      orderData.placedByType = 'guest';
+    }
 
     console.log('\n4️⃣ ORDER DATA BEFORE SAVE:');
     console.log('   Customer:', orderData.customerName);
@@ -60,67 +83,45 @@ export const createOrder = async (req, res) => {
 
 export const getOrders = async (req, res) => {
   try {
-    const { email } = req.query;
+    const user = authUser(req);
+    const isStaff = user && ['admin', 'host', 'agent'].includes(user.userType);
     let query = {};
-    
-    console.log('=== GET ORDERS DEBUG ===');
-    console.log(`🔍 Session ID: ${req.sessionID}`);
-    console.log(`👤 User in session:`, req.session.user);
-    console.log(`👤 User from JWT:`, req.user);
-    console.log(`📧 Email query param:`, email);
-    
-    // Get user from either JWT (req.user) or session (req.session.user)
-    const user = req.user || req.session.user;
-    
-    // Check if user is admin/host/agent - show ALL orders (no filter)
-    if (user && (user.userType === 'admin' || user.userType === 'host' || user.userType === 'agent')) {
-      // Admin/Host/Agent sees all orders - leave query empty
-      console.log(`✅ Admin/Host/Agent user - showing ALL orders`);
-      console.log(`   UserType: ${user.userType}`);
-      console.log(`   Email: ${user.email}`);
-      // Don't add any filter - query stays as {}
+
+    if (isStaff) {
+      query = {};
+    } else if (user?.id && user.email) {
+      query = {
+        $or: [
+          { userId: user.id },
+          { email: normalizeEmail(user.email) },
+        ],
+      };
+    } else if (req.sessionID) {
+      query = { sessionId: req.sessionID };
+    } else {
+      return res.status(401).json({ error: 'Authentication required' });
     }
-    // If email is provided in query, filter by email
-    else if (email) {
-      query.email = email;
-      console.log(`✅ Using email from query: ${email}`);
-    } 
-    // If user is logged in, show their orders by email
-    else if (user && user.email) {
-      query.email = user.email;
-      console.log(`✅ Logged-in user, using email: ${user.email}`);
+
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 50);
+    const paged = req.query.page != null;
+
+    const ordersQuery = Order.find(query).sort({ createdAt: -1 });
+    if (paged) {
+      const [orders, total] = await Promise.all([
+        ordersQuery.skip((page - 1) * limit).limit(limit).lean(),
+        Order.countDocuments(query),
+      ]);
+      return res.json({
+        orders,
+        page,
+        limit,
+        total,
+        pages: Math.max(1, Math.ceil(total / limit)),
+      });
     }
-    // If no email and not logged in, show orders from current session
-    else {
-      query.sessionId = req.sessionID;
-      console.log(`✅ Guest user, using sessionId: ${req.sessionID}`);
-    }
-    
-    console.log(`🔎 Query:`, query);
-    const orders = await Order.find(query).sort({ createdAt: -1 });
-    console.log(`📦 Found ${orders.length} orders`);
-    
-    if (orders.length > 0) {
-      console.log('\n📋 FIRST ORDER FROM DATABASE:');
-      console.log('   - ID:', orders[0]._id);
-      console.log('   - Email:', orders[0].email);
-      console.log('   - Customer:', orders[0].customerName);
-      console.log('   - Status:', orders[0].status);
-      console.log('   - Items count:', orders[0].items?.length || 0);
-      
-      if (orders[0].items && orders[0].items.length > 0) {
-        console.log('\n📦 FIRST ITEM FROM DATABASE:');
-        console.log(JSON.stringify(orders[0].items[0], null, 2));
-        
-        console.log('\n🖼️ IMAGE FIELDS RETURNED:');
-        console.log('   item.image:', orders[0].items[0].image || '❌ MISSING IN DB');
-        console.log('   item.photo:', orders[0].items[0].photo || '❌ MISSING IN DB');
-        console.log('   item.frontDesignUrl:', orders[0].items[0].frontDesignUrl || '❌ MISSING IN DB');
-        console.log('   item.backDesignUrl:', orders[0].items[0].backDesignUrl || '❌ MISSING IN DB');
-      }
-    }
-    console.log('========================\n');
-    
+
+    const orders = await ordersQuery.lean();
     res.json(orders);
   } catch (err) {
     console.error('❌ Error fetching orders:', err);
@@ -137,10 +138,13 @@ export const getOrderById = async (req, res) => {
     }
     
     // Check if user has access to this order
-    const hasAccess = 
+    const user = authUser(req);
+    const isStaff = user && ['admin', 'host', 'agent'].includes(user.userType);
+    const hasAccess =
       order.sessionId === req.sessionID ||
-      (req.session.user && order.email === req.session.user.email) ||
-      (req.session.user && (req.session.user.userType === 'admin' || req.session.user.userType === 'host' || req.session.user.userType === 'agent'));
+      (user && order.userId && String(order.userId) === String(user.id)) ||
+      (user && sameEmail(order.email, user.email)) ||
+      isStaff;
     
     if (!hasAccess) {
       return res.status(403).json({ error: 'Access denied' });
@@ -174,10 +178,11 @@ export const cancelOrder = async (req, res) => {
     const user = req.user || req.session.user;
     
     // Check if user has access to cancel this order
-    const hasAccess = 
+    const hasAccess =
       order.sessionId === req.sessionID ||
-      (user && order.email === user.email) ||
-      (user && (user.userType === 'admin' || user.userType === 'host' || user.userType === 'agent'));
+      (user && order.userId && String(order.userId) === String(user.id)) ||
+      (user && sameEmail(order.email, user.email)) ||
+      (user && ['admin', 'host', 'agent'].includes(user.userType));
     
     console.log(`Has access: ${hasAccess}`);
     console.log(`User type: ${user?.userType}`);

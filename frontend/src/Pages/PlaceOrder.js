@@ -1,10 +1,10 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { downloadInvoice } from '../utils/invoice';
 
 function PlaceOrder() {
   const location = useLocation();
-  const { orderItems, orderTotal, customerName } = location.state || { orderItems: [], orderTotal: 0 };
-  const orderRef = Math.floor(Math.random() * 1000000);
+  const { orderItems, orderTotal, customerName, orderId, email, phone, address, city, zip, paymentMethod } = location.state || { orderItems: [], orderTotal: 0 };
 
   return (
     <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
@@ -21,8 +21,8 @@ function PlaceOrder() {
           <p className="text-lg text-gray-600">
             Thank you {customerName}, your order has been received.
           </p>
-          <div className="inline-block bg-white px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-500 font-mono">
-            Order ID: #{orderRef}
+          <div className="inline-block bg-white px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-500 font-mono break-all">
+            Order ID: {orderId || 'Saved'}
           </div>
         </div>
 
@@ -73,8 +73,9 @@ function PlaceOrder() {
             )}
           </div>
           
-          <div className="bg-gray-50 px-8 py-6 text-center text-sm text-gray-500">
-            A confirmation email has been sent to your inbox.
+          <div className="receipt-footer bg-gray-50 px-6 sm:px-8 py-6 text-center text-sm text-gray-600 border-t border-gray-100">
+            <p>Thank you for your order. Keep this receipt for your records.</p>
+            <p className="mt-1">{email ? `A copy is saved for ${email}.` : 'Your order is saved in our database.'}</p>
           </div>
         </div>
 
@@ -87,10 +88,22 @@ function PlaceOrder() {
             Continue Shopping
           </Link>
           <button 
-            onClick={() => window.print()}
+            onClick={() => downloadInvoice({
+              orderId,
+              customerName,
+              email,
+              phone,
+              address,
+              city,
+              zip,
+              items: orderItems,
+              total: orderTotal,
+              paymentMethod,
+              status: 'order_received',
+            })}
             className="flex-1 max-w-xs bg-white text-gray-700 font-bold py-3 px-8 rounded-xl hover:bg-gray-50 border border-gray-300 transition text-center"
           >
-            Print Receipt
+            Download invoice
           </button>
         </div>
 

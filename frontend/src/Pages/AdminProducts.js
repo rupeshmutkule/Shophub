@@ -137,7 +137,7 @@ function AdminProducts() {
                             <td colSpan="5" className="p-8 text-center text-gray-500 text-sm">Loading products...</td>
                           </tr>
                         )}
-                        {!loading && products.map(product => (
+                        {!loading && Array.isArray(products) && products.map(product => (
                             <tr key={product._id} className="hover:bg-gray-50 transition">
                                 <td className="p-3 sm:p-4 text-center">
                                     <img 
@@ -157,7 +157,7 @@ function AdminProducts() {
                                   <div className="line-clamp-2 max-w-[150px] sm:max-w-xs" title={product.name}>{product.name}</div>
                                 </td>
                                 <td className="p-3 sm:p-4 text-green-600 font-bold text-xs sm:text-sm whitespace-nowrap">₹{Number(product.price).toFixed(2)}</td>
-                                <td className="p-3 sm:p-4 text-yellow-500 font-bold text-xs sm:text-sm">{product.rating} ★</td>
+                                <td className="p-3 sm:p-4 text-yellow-500 font-bold text-xs sm:text-sm">{typeof product.rating === "object" ? (product.rating?.rate ?? 0) : (product.rating ?? 0)} ★</td>
                                 <td className="p-3 sm:p-4 text-center">
                                   <div className="flex flex-col sm:flex-row justify-center gap-2">
                                     <NavLink 
@@ -176,7 +176,7 @@ function AdminProducts() {
                                 </td>
                             </tr>
                         ))}
-                        {!loading && products.length === 0 && (
+                        {!loading && (!Array.isArray(products) || products.length === 0) && (
                             <tr>
                                 <td colSpan="5" className="p-8 text-center text-gray-500 text-sm">
                                     No products found. Click "Seed Database" to load sample data.

@@ -15,6 +15,7 @@ const userSchema = new mongoose.Schema(
     firstName: { type: String, trim: true },
     lastName: { type: String, trim: true },
     email: { type: String, trim: true, lowercase: true },
+    emailVerified: { type: Boolean, default: false },
     phone: { type: String, trim: true },
     password: { type: String, required: true }, // bcrypt hash
 

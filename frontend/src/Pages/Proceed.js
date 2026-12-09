@@ -329,6 +329,11 @@ function Proceed({ cartItems = [], onPlaceOrder, onRemoveSingleItem, user }) {
           orderItems: itemsToPurchase,
           orderTotal: total,
           customerName: formData.fullName,
+          email: formData.email,
+          phone: formData.phone,
+          address: formData.address,
+          city: formData.city,
+          zip: formData.zip,
           paymentMethod: paymentData.payment.provider,
           orderId: orderResponseData.orderId
         }

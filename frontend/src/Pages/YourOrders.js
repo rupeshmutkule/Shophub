@@ -3,6 +3,7 @@ import API_BASE_URL from "../config/api";
 import Toast from '../components/Toast';
 import authFetch from '../utils/authFetch';
 import { getOrderItemImage } from '../utils/imageUtils';
+import { downloadInvoice } from '../utils/invoice';
 
 function YourOrders({ user }) {
   const [orders, setOrders] = useState([]);
@@ -16,6 +17,8 @@ function YourOrders({ user }) {
   const [imageModal, setImageModal] = useState(null);
   const [designModal, setDesignModal] = useState(null);
   const [designIndex, setDesignIndex] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
 
   const showToast = (message, type = 'info') => {
     setToast({ message, type });
@@ -32,18 +35,12 @@ function YourOrders({ user }) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     
     // Build URL with email query param if user is logged in
-    let url = `${API_BASE_URL}/api/orders`;
-    if (user && user.email) {
-      url += `?email=${encodeURIComponent(user.email)}`;
-    }
-    
-    // Fetch orders - backend will use email or session to determine which orders to show
-    fetch(url, {
-      credentials: 'include' // Include session cookies
-    })
+    authFetch(`/api/orders?page=${page}&limit=8`)
       .then(res => res.json())
       .then(data => {
-        setOrders(data);
+        const list = Array.isArray(data) ? data : (data.orders || []);
+        setOrders(list);
+        setPages(data.pages || 1);
         setLoading(false);
       })
       .catch(err => {
@@ -52,7 +49,7 @@ function YourOrders({ user }) {
         }
         setLoading(false);
       });
-  }, [user]);
+  }, [user, page]);
 
   const handleCancel = (id) => {
     setCancelModal(id);
@@ -171,6 +168,10 @@ function YourOrders({ user }) {
                     <div className="flex-1 min-w-0">
                       <p className="text-xs sm:text-sm text-gray-500 truncate">Order ID: <span className="font-mono">{order._id}</span></p>
                       <p className="text-xs sm:text-sm text-gray-500">Date: {new Date(order.createdAt).toLocaleDateString()}</p>
+                      <p className="text-xs sm:text-sm text-gray-500">Payment: {(order.payment?.status || 'pending').replaceAll('_', ' ')}</p>
+                      {order.tracking?.trackingId && (
+                        <p className="text-xs sm:text-sm text-gray-500">Tracking: {order.tracking.trackingId}</p>
+                      )}
                       <p className="text-xs sm:text-sm font-medium text-gray-700 mt-1">
                         Status: <span className={`px-2 py-1 rounded text-xs font-bold ${
                           order.status === 'cancelled' 
@@ -185,6 +186,12 @@ function YourOrders({ user }) {
                     </div>
                     <div className="flex items-center justify-between sm:flex-col sm:items-end gap-2 sm:gap-3">
                       <p className="text-lg sm:text-xl font-bold text-green-600">₹{Number(order.total || 0).toFixed(2)}</p>
+                      <button
+                        onClick={() => downloadInvoice(order)}
+                        className="text-xs sm:text-sm text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-bold px-3 py-1.5 rounded-lg"
+                      >
+                        Invoice
+                      </button>
                       {(order.status === 'pending' || order.status === 'order_received' || order.status === 'payment_verified') && (
                         <button 
                           onClick={() => handleCancel(order._id)}
@@ -324,6 +331,13 @@ function YourOrders({ user }) {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+        {pages > 1 && (
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <button disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="px-4 py-2 rounded-lg bg-white border font-semibold disabled:opacity-40">Previous</button>
+            <span className="text-sm font-semibold">Page {page} of {pages}</span>
+            <button disabled={page >= pages} onClick={() => setPage((p) => p + 1)} className="px-4 py-2 rounded-lg bg-white border font-semibold disabled:opacity-40">Next</button>
           </div>
         )}
       </div>
