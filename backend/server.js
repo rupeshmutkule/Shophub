@@ -32,16 +32,26 @@ app.use(compression());
 const allowedOrigins = [
   'http://localhost:3000',
   'https://shophub-chi-rose.vercel.app',
-  'https://shophub-erart.vercel.app',
+  'https://shophub-ecart.vercel.app',
   process.env.FRONTEND_URL
 ].filter(Boolean);
+
+const isAllowedOrigin = (origin) => {
+  if (allowedOrigins.includes(origin)) return true;
+  try {
+    const { protocol, hostname } = new URL(origin);
+    return protocol === 'https:' && hostname.endsWith('-rupesh-mutkules-projects.vercel.app');
+  } catch {
+    return false;
+  }
+};
 
 app.use(cors({
   origin: function (origin, callback) {
     // Allow requests with no origin (like mobile apps or curl requests)
     if (!origin) return callback(null, true);
     
-    if (allowedOrigins.indexOf(origin) !== -1) {
+    if (isAllowedOrigin(origin)) {
       callback(null, true);
     } else {
       console.log('❌ CORS blocked origin:', origin);
