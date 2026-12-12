@@ -32,6 +32,7 @@ app.use(compression());
 const allowedOrigins = [
   'http://localhost:3000',
   'https://shophub-chi-rose.vercel.app',
+  'https://shophub-erart.vercel.app',
   process.env.FRONTEND_URL
 ].filter(Boolean);
 
